@@ -7,11 +7,13 @@ import {
   Dices,
   Eye,
   RefreshCw,
+  Undo2,
 } from 'lucide-react';
 import type { BauCuaMascot, RoomPublicState } from '@shared/types';
 import { BAU_CUA_MASCOTS } from '@shared/games';
 import { formatPoints, formatVnd } from '@shared/ledger';
 import { emitRoomAction } from '../lib/api';
+import { BauCuaBowlPeek } from '../components/BauCuaBowlPeek';
 import {
   playBowlReveal,
   playBowlShake,
@@ -122,12 +124,24 @@ export const BauCuaGame: React.FC<BauCuaGameProps> = ({
     cua: 0,
     tom: 0,
   };
+  const bettorsByMascot: Record<BauCuaMascot, Array<{ id: string; name: string; avatarId: string }>> = {
+    nai: [],
+    bau: [],
+    ga: [],
+    ca: [],
+    cua: [],
+    tom: [],
+  };
   let grandTotalBet = 0;
-  for (const playerBets of Object.values(bc.bets)) {
+  for (const [pid, playerBets] of Object.entries(bc.bets)) {
+    const p = room.players.find((pl) => pl.id === pid);
     for (const m of BAU_CUA_MASCOTS) {
       const v = playerBets?.[m.id] ?? 0;
-      tableTotals[m.id] += v;
-      grandTotalBet += v;
+      if (v > 0) {
+        tableTotals[m.id] += v;
+        grandTotalBet += v;
+        if (p) bettorsByMascot[m.id].push({ id: p.id, name: p.name, avatarId: p.avatarId });
+      }
     }
   }
 
@@ -200,53 +214,64 @@ export const BauCuaGame: React.FC<BauCuaGameProps> = ({
             </span>
           </div>
 
-          {/* Authentic Bát Tràng Ceramic Dish + Bowl Lid Stage */}
+          {/* Authentic Bát Tràng Ceramic Dish + Bowl Lid Stage (supports tactile Hé Bát for Nhà Cái!) */}
           <div className="relative flex flex-col items-center justify-center py-2.5 px-2 rounded-xl bg-[#F5E9CE] border border-[#D7C39C]">
-            <div className="relative w-44 h-44 sm:w-52 sm:h-52 flex items-center justify-center">
-              {/* Ceramic Dish underneath */}
-              <img
-                src="/art/baucua-dish.jpg"
-                alt="Đĩa gốm Bát Tràng"
-                className="absolute inset-0 w-full h-full object-contain rounded-full art-blend"
-                draggable={false}
+            {canControl &&
+            !isActivelyShaking &&
+            (bc.phase === 'peeking' || bc.phase === 'shaking') &&
+            bc.peekDice ? (
+              <BauCuaBowlPeek
+                dice={bc.peekDice}
+                roundNumber={bc.roundNumber}
+                onReveal={() => handleAction('baucua_reveal')}
               />
+            ) : (
+              <div className="relative w-44 h-44 sm:w-52 sm:h-52 flex items-center justify-center">
+                {/* Ceramic Dish underneath */}
+                <img
+                  src="/art/baucua-dish.jpg"
+                  alt="Đĩa gốm Bát Tràng"
+                  className="absolute inset-0 w-full h-full object-contain rounded-full art-blend"
+                  draggable={false}
+                />
 
-              {bc.phase === 'revealed' && bc.dice ? (
-                /* 3 Dong Ho Dice arranged cleanly inside the dish! */
-                <div className="relative z-10 flex flex-wrap items-center justify-center gap-2 w-36 sm:w-44">
-                  {bc.dice.map((d, idx) => {
-                    const info = BAU_CUA_MASCOTS.find((m) => m.id === d)!;
-                    return (
-                      <div
-                        key={`${bc.roundNumber}-${idx}`}
-                        style={{ animationDelay: `${idx * 85}ms` }}
-                        className="animate-dice-land w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-[#FFFBF0] border-2 border-[#C68616] shadow-[0_5px_12px_rgba(35,20,13,0.22)] p-1 flex flex-col items-center justify-center"
-                      >
-                        <img
-                          src={info.artUrl}
-                          alt={info.name}
-                          className="w-full h-full object-contain art-blend"
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                /* Inverted Ceramic Bowl sitting on the dish */
-                <div
-                  className={`relative z-10 w-32 h-32 sm:w-36 sm:h-36 rounded-full overflow-hidden shadow-[0_10px_22px_rgba(35,20,13,0.28)] ${
-                    isActivelyShaking ? 'animate-bowl-shake' : ''
-                  }`}
-                >
-                  <img
-                    src="/art/bowl-lid.jpg"
-                    alt="Bát úp Bầu Cua Bát Tràng"
-                    className="w-full h-full object-cover scale-105"
-                    draggable={false}
-                  />
-                </div>
-              )}
-            </div>
+                {bc.phase === 'revealed' && bc.dice ? (
+                  /* 3 Dong Ho Dice arranged cleanly inside the dish! */
+                  <div className="relative z-10 flex flex-wrap items-center justify-center gap-2 w-36 sm:w-44">
+                    {bc.dice.map((d, idx) => {
+                      const info = BAU_CUA_MASCOTS.find((m) => m.id === d)!;
+                      return (
+                        <div
+                          key={`${bc.roundNumber}-${idx}`}
+                          style={{ animationDelay: `${idx * 85}ms` }}
+                          className="animate-dice-land w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-[#FFFBF0] border-2 border-[#C68616] shadow-[0_5px_12px_rgba(35,20,13,0.22)] p-1 flex flex-col items-center justify-center"
+                        >
+                          <img
+                            src={info.artUrl}
+                            alt={info.name}
+                            className="w-full h-full object-contain art-blend"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  /* Inverted Ceramic Bowl sitting on the dish */
+                  <div
+                    className={`relative z-10 w-32 h-32 sm:w-36 sm:h-36 rounded-full overflow-hidden shadow-[0_10px_22px_rgba(35,20,13,0.28)] ${
+                      isActivelyShaking ? 'animate-bowl-shake' : ''
+                    }`}
+                  >
+                    <img
+                      src="/art/bowl-lid.jpg"
+                      alt="Bát úp Bầu Cua Bát Tràng"
+                      className="w-full h-full object-cover scale-105"
+                      draggable={false}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Status / Payout Caption */}
             {bc.phase === 'revealed' && bc.dice ? (
@@ -283,8 +308,8 @@ export const BauCuaGame: React.FC<BauCuaGameProps> = ({
                   : isActivelyShaking
                     ? 'Lạch cạch... Hồi hộp chờ mở bát!'
                     : canControl
-                      ? 'Bấm Mở Bát để công bố kết quả!'
-                      : `Chờ ${dealerName} mở bát...`}
+                      ? 'Kéo bát gốm để Hé Bát hoặc bấm Mở Bát công bố!'
+                      : `Chờ ${dealerName} hé bát công bố...`}
               </p>
             )}
           </div>
@@ -360,7 +385,20 @@ export const BauCuaGame: React.FC<BauCuaGameProps> = ({
             </div>
 
             {bc.phase === 'betting' && (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={!bc.canUndo}
+                  onClick={() => {
+                    playChipTap();
+                    handleAction('baucua_undo');
+                  }}
+                  className="btn-paper inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold disabled:opacity-45"
+                  title="Hoàn tác lần đặt phỉnh vừa rồi"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  Hoàn tác
+                </button>
                 <button
                   type="button"
                   onClick={() => handleAction('baucua_repeat')}
@@ -373,7 +411,7 @@ export const BauCuaGame: React.FC<BauCuaGameProps> = ({
                   type="button"
                   disabled={myTotalBet === 0}
                   onClick={() => handleAction('baucua_clear')}
-                  className="btn-paper inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold text-[#B8221A]"
+                  className="btn-paper inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-[#B8221A]"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Xoá
@@ -390,6 +428,7 @@ export const BauCuaGame: React.FC<BauCuaGameProps> = ({
           {BAU_CUA_MASCOTS.map((mascot) => {
             const myWager = myBets[mascot.id] ?? 0;
             const totalWager = tableTotals[mascot.id];
+            const bettors = bettorsByMascot[mascot.id];
             const hits = hitCounts[mascot.id];
             const isWinner = bc.phase === 'revealed' && hits > 0;
             const clickable = bc.phase === 'betting' && !isDealer;
@@ -423,13 +462,33 @@ export const BauCuaGame: React.FC<BauCuaGameProps> = ({
                   )}
                 </div>
 
-                <div className="w-full aspect-square rounded-xl bg-[#FAF3E3] overflow-hidden flex items-center justify-center p-0.5">
+                <div className="relative w-full aspect-square rounded-xl bg-[#FAF3E3] overflow-hidden flex items-center justify-center p-0.5">
                   <img
                     src={mascot.artUrl}
                     alt={mascot.name}
                     className="w-full h-full object-contain art-blend"
                     draggable={false}
                   />
+                  {bettors.length > 0 && (
+                    <div
+                      title={bettors.map((b) => b.name).join(', ')}
+                      className="absolute bottom-1 left-1 flex items-center -space-x-1.5 bg-[#FFFBF0]/90 rounded-full px-1 py-0.5 border border-[#D7C39C] shadow-xs"
+                    >
+                      {bettors.slice(0, 3).map((b) => (
+                        <img
+                          key={b.id}
+                          src={`/art/${b.avatarId}.jpg`}
+                          alt={b.name}
+                          className="w-4 h-4 rounded-full object-cover border border-[#FFFBF0]"
+                        />
+                      ))}
+                      {bettors.length > 3 && (
+                        <span className="pl-1.5 pr-0.5 text-[9px] font-extrabold text-[#23140D] num">
+                          +{bettors.length - 3}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-1.5 flex items-center justify-between gap-1 min-h-[20px]">

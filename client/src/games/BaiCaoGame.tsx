@@ -103,6 +103,13 @@ export const BaiCaoGame: React.FC<BaiCaoGameProps> = ({
     return 0;
   });
 
+  const pendingBaiCaoNames =
+    bc.phase === 'peeling'
+      ? Object.entries(bc.hands)
+          .filter(([, h]) => !h.ready)
+          .map(([pid]) => room.players.find((p) => p.id === pid)?.name ?? 'Người chơi')
+      : [];
+
   return (
     <div className="game-split-cards pb-6">
       {/* LEFT / TOP: Dong Ho Lacquer Table (Controls + Interactive Peel Felt) */}
@@ -114,7 +121,7 @@ export const BaiCaoGame: React.FC<BaiCaoGameProps> = ({
                 Bài Cào 3 Cây · Ván {bc.roundNumber}
               </h2>
               <p className="text-[11px] text-[#F5E2B3]/90 ls-compact-hide">
-                Sáp (x2) &gt; Ba Tây (x2) &gt; 9 nút → 0 nút (Bù)
+                Sáp ({room.houseRules?.baiCaoSapThreeHighest ? '3 lớn nhất' : 'Át lớn nhất'}, x2) &gt; Ba Tây (x2) &gt; 9→0 nút
               </p>
             </div>
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#FFFBF0]/18 text-[#FFFBF0] border border-[#E4AE3B]/50 shrink-0">
@@ -186,6 +193,40 @@ export const BaiCaoGame: React.FC<BaiCaoGameProps> = ({
                   {a}đ
                 </button>
               ))}
+            </div>
+          )}
+
+          {/* House Rule Sáp 3 vs Sáp Át (Host editable during betting) */}
+          {bc.phase === 'betting' && isHost && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-[#F5E2B3]">Luật Sáp:</span>
+              <button
+                type="button"
+                onClick={() =>
+                  runAction('set_house_rules', {
+                    baiCaoSapThreeHighest: !room.houseRules?.baiCaoSapThreeHighest,
+                  })
+                }
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                  room.houseRules?.baiCaoSapThreeHighest
+                    ? 'bg-[#E4AE3B] text-[#23140D] border-[#FFFBF0]'
+                    : 'bg-black/25 text-[#F5E2B3] border-white/20'
+                }`}
+              >
+                {room.houseRules?.baiCaoSapThreeHighest
+                  ? 'Sáp 3 (3-3-3) lớn nhất'
+                  : 'Sáp Át (A-A-A) lớn nhất'}
+              </button>
+            </div>
+          )}
+
+          {/* Live "Who is still peeling" banner */}
+          {pendingBaiCaoNames.length > 0 && (
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFF4D6]/95 border border-[#C68616] text-[11px] font-bold text-[#7A4B08]">
+              <Sparkles className="w-3.5 h-3.5 text-[#B8221A] shrink-0" />
+              <span className="truncate">
+                Đang nặn bài: {pendingBaiCaoNames.join(', ')}
+              </span>
             </div>
           )}
 

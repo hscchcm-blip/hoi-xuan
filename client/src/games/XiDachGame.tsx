@@ -110,14 +110,14 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
   const displayedMyEval =
     myIsSqueezing
       ? myVisibleCards.length >= 2
-        ? evaluateXiDachHand(myVisibleCards, false)
+        ? evaluateXiDachHand(myVisibleCards, false, room.houseRules)
         : undefined
       : myHand?.evalInfo;
 
   const displayedDealerEval =
     dealerIsSqueezing
       ? dealerVisibleCards.length >= 2
-        ? evaluateXiDachHand(dealerVisibleCards, true)
+        ? evaluateXiDachHand(dealerVisibleCards, true, room.houseRules)
         : undefined
       : xd.dealerEval;
 
@@ -186,6 +186,13 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
     ([pid]) => pid !== myPlayerId
   );
 
+  const pendingPlayersNames =
+    xd.phase === 'players_turn'
+      ? Object.entries(xd.hands)
+          .filter(([, h]) => h.status === 'playing')
+          .map(([pid]) => room.players.find((p) => p.id === pid)?.name ?? 'Người chơi')
+      : [];
+
   const dealerCanCheck =
     xd.phase === 'dealer_turn' &&
     isDealer &&
@@ -230,9 +237,59 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
               </div>
             </div>
             <p className="text-[11px] text-[#F5E2B3]/90 ls-compact-hide">
-              Xì Bàng / Xì Dách / Ngũ Linh x2 · Con ≥ 16đ, Cái ≥ 15đ
+              Xì Bàng x{room.houseRules?.xiBangMultiplier ?? 2} · Xì Dách / Ngũ Linh x2 ·{' '}
+              {room.houseRules?.xiDachHeavyBustPenalty
+                ? 'Quắc >27 bị đền'
+                : 'Cùng Quắc Hoà'}
             </p>
           </div>
+
+          {/* House Rules Quick Strip (Host editable during betting) */}
+          {xd.phase === 'betting' && isHost && (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-black/20 border border-[#E4AE3B]/30 px-2.5 py-2">
+              <span className="text-[10px] font-bold text-[#F5E2B3]">Luật sòng:</span>
+              <button
+                type="button"
+                onClick={() =>
+                  runAction('set_house_rules', {
+                    xiBangMultiplier: room.houseRules?.xiBangMultiplier === 3 ? 2 : 3,
+                  })
+                }
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                  room.houseRules?.xiBangMultiplier === 3
+                    ? 'bg-[#E4AE3B] text-[#23140D] border-[#FFFBF0]'
+                    : 'bg-black/25 text-[#F5E2B3] border-white/20'
+                }`}
+              >
+                Xì Bàng: x{room.houseRules?.xiBangMultiplier ?? 2}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  runAction('set_house_rules', {
+                    xiDachHeavyBustPenalty: !room.houseRules?.xiDachHeavyBustPenalty,
+                  })
+                }
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                  room.houseRules?.xiDachHeavyBustPenalty
+                    ? 'bg-[#E4AE3B] text-[#23140D] border-[#FFFBF0]'
+                    : 'bg-black/25 text-[#F5E2B3] border-white/20'
+                }`}
+              >
+                Quắc &gt;27: {room.houseRules?.xiDachHeavyBustPenalty ? 'Bị đền' : 'Hoà'}
+              </button>
+            </div>
+          )}
+
+          {/* Live "Who is holding the turn" banner */}
+          {pendingPlayersNames.length > 0 && (
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFF4D6]/95 border border-[#C68616] text-[11px] font-bold text-[#7A4B08]">
+              <AlertTriangle className="w-3.5 h-3.5 text-[#B8221A] shrink-0" />
+              <span className="truncate">
+                Đang chờ rút/dằn: {pendingPlayersNames.join(', ')}
+              </span>
+            </div>
+          )}
 
           {/* Dealer Hand Zone */}
           <div className="rounded-xl bg-black/25 border border-[#E4AE3B]/35 p-3">

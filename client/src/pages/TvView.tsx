@@ -6,6 +6,7 @@ import { formatPoints, formatVnd } from '@shared/ledger';
 import { apiFetchRoomState, fetchServerInfo } from '../lib/api';
 import { subscribeToRoom } from '../lib/realtime';
 import {
+  applyDefaultAudioForRole,
   isLotoBgmEnabled,
   isSoundMuted,
   playBowlReveal,
@@ -44,6 +45,8 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
   const [nowTick, setNowTick] = useState(() => Date.now());
 
   useEffect(() => {
+    applyDefaultAudioForRole('tv');
+    setBgmOn(isLotoBgmEnabled());
     fetchServerInfo().then((d) => {
       if (d) setNetInfo(d);
     });
@@ -518,13 +521,17 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
                     </span>
                   </div>
                   <div className="font-display text-2xl lg:text-3xl font-extrabold text-[#23140D] leading-snug">
-                    {room.loto.phase === 'won' && room.loto.winners[0]
-                      ? `KINH RỒI! ${room.loto.winners[0].playerName} THẮNG TRỌN ${room.loto.winners[0].payout} ĐIỂM!`
-                      : room.loto.phase === 'buying'
-                        ? room.hostQrImage
-                          ? `Mua vé trên điện thoại & quét QR bên trái để chuyển tiền cho Chủ phòng!${room.hostQrNote ? ` (${room.hostQrNote})` : ''}`
-                          : 'Mời cả nhà mua vé trên điện thoại & chờ Chủ phòng duyệt vé!'
-                        : room.loto.currentChant || 'Chờ Chủ phòng bấm quay số đầu tiên!'}
+                    {room.loto.phase === 'won' && room.loto.winners.length > 0
+                      ? room.loto.winners.length === 1
+                        ? `KINH RỒI! ${room.loto.winners[0].playerName} THẮNG TRỌN ${room.loto.winners[0].payout} ĐIỂM!`
+                        : `ĐỒNG KINH! ${room.loto.winners.map((w) => w.playerName).join(' & ')} CHIA HŨ ${room.loto.pot} ĐIỂM!`
+                      : room.loto.phase === 'kinh_window'
+                        ? `ĐỒNG KINH! ${room.loto.winners.map((w) => w.playerName).join(', ')} vừa hô KINH — 5 giây cho người còn lại bấm chia hũ!`
+                        : room.loto.phase === 'buying'
+                          ? room.hostQrImage
+                            ? `Mua vé trên điện thoại & quét QR bên trái để chuyển tiền cho Chủ phòng!${room.hostQrNote ? ` (${room.hostQrNote})` : ''}`
+                            : 'Mời cả nhà mua vé trên điện thoại & chờ Chủ phòng duyệt vé!'
+                          : room.loto.currentChant || 'Chờ Chủ phòng bấm quay số đầu tiên!'}
                   </div>
                   {room.loto.waitingPlayers.length > 0 && room.loto.phase === 'playing' && (
                     <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FFF4D6] border border-[#C68616] text-sm font-bold text-[#B8221A]">

@@ -12,6 +12,10 @@ import {
   WifiOff,
   UserCog,
   MessageCircle,
+  Lock,
+  Unlock,
+  Shield,
+  UserMinus,
 } from 'lucide-react';
 import type { GameType, RoomMessage, RoomPublicState } from '@shared/types';
 import { formatPoints, formatVndCompact } from '@shared/ledger';
@@ -24,6 +28,7 @@ import {
 import { subscribeToRoom } from '../lib/realtime';
 import { getSavedProfile } from '../lib/session';
 import {
+  applyDefaultAudioForRole,
   isSoundMuted,
   playChatPop,
   setSoundMuted,
@@ -96,6 +101,8 @@ export const RoomPage: React.FC<RoomPageProps> = ({
   const [showChat, setShowChat] = useState(false);
   const [unreadChat, setUnreadChat] = useState(0);
   const [liveBubble, setLiveBubble] = useState<RoomMessage | null>(null);
+  const [confirmKickId, setConfirmKickId] = useState<string | null>(null);
+  const [confirmHostId, setConfirmHostId] = useState<string | null>(null);
   const [ledgerTab, setLedgerTab] = useState<'settle' | 'history' | 'profile' | null>(null);
   const [muted, setMuted] = useState(isSoundMuted());
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
@@ -103,6 +110,11 @@ export const RoomPage: React.FC<RoomPageProps> = ({
   const welcomeTapRef = useRef<number>(0);
   const lastSeenMsgIdRef = useRef<string | null>(null);
   const chatInitDoneRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!room || !myPlayerId) return;
+    applyDefaultAudioForRole(room.hostId === myPlayerId ? 'host' : 'guest');
+  }, [room?.hostId, myPlayerId]);
 
   useEffect(() => {
     if (!room) return;
@@ -129,6 +141,11 @@ export const RoomPage: React.FC<RoomPageProps> = ({
   }, [toast]);
 
   // Live comment bubble + unread badge tracking
+  useEffect(() => {
+    if (!room || !myPlayerId) return;
+    applyDefaultAudioForRole(room.hostId === myPlayerId ? 'host' : 'guest');
+  }, [room?.hostId, myPlayerId]);
+
   useEffect(() => {
     if (!room) return;
     const msgs = room.messages ?? [];
@@ -424,15 +441,47 @@ export const RoomPage: React.FC<RoomPageProps> = ({
             {/* Quick Invite & TV Strip */}
             <div className="paper-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FFF8E7]">
               <div>
-                <h1 className="font-display text-2xl font-extrabold text-[#8C1712]">
-                  Sòng Hội Xuân · {room.code}
-                </h1>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="font-display text-2xl font-extrabold text-[#8C1712]">
+                    Sòng Hội Xuân · {room.code}
+                  </h1>
+                  {room.locked && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#23140D] text-[#FFFBF0] text-[10px] font-bold">
+                      <Lock className="w-3 h-3" />
+                      Đã khoá phòng
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-[#614938] mt-0.5 num">
                   {room.players.length} người trong phòng · 1 điểm ={' '}
                   {room.pointValueVnd.toLocaleString('vi-VN')}đ
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
+                {isHost && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await runAction('set_room_locked', { locked: !room.locked });
+                      notify(
+                        room.locked
+                          ? 'Đã mở khoá phòng — người mới có thể vào.'
+                          : 'Đã khoá phòng — người lạ không thể vào thêm.'
+                      );
+                    }}
+                    className={`btn-paper inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold ${
+                      room.locked ? 'border-[#23140D] text-[#23140D]' : 'text-[#614938]'
+                    }`}
+                    title="Khoá/Mở khoá phòng chống người lạ vào nhầm"
+                  >
+                    {room.locked ? (
+                      <Unlock className="w-3.5 h-3.5 text-[#1B6B45]" />
+                    ) : (
+                      <Lock className="w-3.5 h-3.5" />
+                    )}
+                    {room.locked ? 'Mở khoá' : 'Khoá phòng'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => speakGameCueGroup('welcome', welcomeTapRef.current++)}
@@ -549,73 +598,169 @@ export const RoomPage: React.FC<RoomPageProps> = ({
                 {room.players.map((p) => {
                   const isDealer = p.id === room.dealerId;
                   const isMe = p.id === myPlayerId;
+                  const isRowHost = p.id === room.hostId;
+                  const confirmingKick = confirmKickId === p.id;
+                  const confirmingTransfer = confirmHostId === p.id;
                   return (
                     <div
                       key={p.id}
-                      className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#FAF3E3] border border-[#E5D7BC]"
+                      className="p-2.5 rounded-xl bg-[#FAF3E3] border border-[#E5D7BC] space-y-2"
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <PlayerAvatar
-                          avatarId={p.avatarId}
-                          name={p.name}
-                          size="sm"
-                          isDealer={isDealer}
-                          isBot={p.isBot}
-                          connected={p.connected}
-                        />
-                        <div className="min-w-0">
-                          <div className="text-sm font-bold text-[#23140D] truncate flex items-center gap-1.5">
-                            {p.name}
-                            {isMe && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#EFE3C8] text-[#614938]">
-                                Bạn
-                              </span>
-                            )}
-                            {p.id === room.hostId && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#B8221A]/12 text-[#B8221A]">
-                                Chủ phòng
-                              </span>
-                            )}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <PlayerAvatar
+                            avatarId={p.avatarId}
+                            name={p.name}
+                            size="sm"
+                            isDealer={isDealer}
+                            isBot={p.isBot}
+                            connected={p.connected}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-sm font-bold text-[#23140D] truncate flex items-center gap-1.5">
+                              {p.name}
+                              {isMe && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#EFE3C8] text-[#614938]">
+                                  Bạn
+                                </span>
+                              )}
+                              {isRowHost && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#B8221A]/12 text-[#B8221A]">
+                                  Chủ phòng
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs font-semibold num text-[#614938]">
+                              {formatPoints(p.balance)} điểm (
+                              {formatVndCompact(p.balance * room.pointValueVnd)})
+                            </div>
                           </div>
-                          <div className="text-xs font-semibold num text-[#614938]">
-                            {formatPoints(p.balance)} điểm (
-                            {formatVndCompact(p.balance * room.pointValueVnd)})
-                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          {isHost && !isDealer && !p.isBot && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                runAction('set_dealer', { targetDealerId: p.id })
+                              }
+                              className="btn-paper inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-bold"
+                              title="Chuyển quyền Nhà Cái"
+                            >
+                              <Crown className="w-3.5 h-3.5 text-[#C68616]" />
+                              <span className="hidden sm:inline">Làm Cái</span>
+                            </button>
+                          )}
+                          {isDealer && (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-[#F5E2B3] text-[#7A4B08] text-[11px] font-bold">
+                              <Crown className="w-3 h-3" />
+                              Nhà Cái
+                            </span>
+                          )}
+                          {isHost && !isRowHost && !p.isBot && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmKickId(null);
+                                  setConfirmHostId(confirmingTransfer ? null : p.id);
+                                }}
+                                className="p-1.5 rounded-lg hover:bg-[#EFE3C8] text-[#1D3A5C]"
+                                title="Giao quyền Chủ Phòng cho người này"
+                                aria-label={`Giao Chủ Phòng cho ${p.name}`}
+                              >
+                                <Shield className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmHostId(null);
+                                  setConfirmKickId(confirmingKick ? null : p.id);
+                                }}
+                                className="p-1.5 rounded-lg hover:bg-[#FCE8E6] text-[#B8221A]"
+                                title="Xoá người chơi về sớm / vào trùng nick"
+                                aria-label={`Xoá ${p.name}`}
+                              >
+                                <UserMinus className="w-4 h-4" />
+                              </button>
+                            </>
+                          )}
+                          {isHost && p.isBot && (
+                            <button
+                              type="button"
+                              onClick={() => runAction('remove_bot', { botId: p.id })}
+                              className="p-1.5 rounded-lg hover:bg-[#FCE8E6] text-[#B8221A]"
+                              title="Xoá Bot"
+                              aria-label="Xoá Bot"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {isHost && !isDealer && !p.isBot && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              runAction('set_dealer', { targetDealerId: p.id })
-                            }
-                            className="btn-paper inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold"
-                            title="Chuyển quyền Nhà Cái"
-                          >
-                            <Crown className="w-3.5 h-3.5 text-[#C68616]" />
-                            Làm Cái
-                          </button>
-                        )}
-                        {isDealer && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F5E2B3] text-[#7A4B08] text-[11px] font-bold">
-                            <Crown className="w-3 h-3" />
-                            Nhà Cái
+                      {/* Inline Transfer Host Confirmation */}
+                      {isHost && confirmingTransfer && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E5D7BC] text-xs">
+                          <span className="font-semibold text-[#1D3A5C]">
+                            Giao toàn bộ quyền Chủ Phòng cho <strong>{p.name}</strong>?
                           </span>
-                        )}
-                        {isHost && p.isBot && (
-                          <button
-                            type="button"
-                            onClick={() => runAction('remove_bot', { botId: p.id })}
-                            className="p-1.5 rounded-lg hover:bg-[#FCE8E6] text-[#B8221A]"
-                            title="Xoá Bot"
-                            aria-label="Xoá Bot"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setConfirmHostId(null);
+                                await runAction('transfer_host', { targetPlayerId: p.id });
+                                notify(`Đã chuyển quyền Chủ Phòng sang ${p.name}.`);
+                              }}
+                              className="btn-indigo px-2.5 py-1 rounded-lg text-[11px] font-bold"
+                            >
+                              Xác nhận giao Chủ
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmHostId(null)}
+                              className="btn-paper px-2 py-1 rounded-lg text-[11px] font-semibold"
+                            >
+                              Huỷ
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Inline Zero-Sum Safe Kick/Remove Player Confirmation */}
+                      {isHost && confirmingKick && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E5D7BC] text-xs">
+                          <span className="font-semibold text-[#8C1712]">
+                            {p.balance === 0
+                              ? `Xoá ${p.name} (0đ) khỏi phòng?`
+                              : `${p.name} đang có ${formatPoints(p.balance)}đ — xoá và gộp số dư về sổ Chủ phòng?`}
+                          </span>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setConfirmKickId(null);
+                                await runAction('remove_player', {
+                                  targetPlayerId: p.id,
+                                  transferBalanceToHost: p.balance !== 0,
+                                });
+                                notify(`Đã xoá ${p.name} khỏi phòng.`);
+                              }}
+                              className="btn-vermilion px-2.5 py-1 rounded-lg text-[11px] font-bold"
+                            >
+                              Xoá khỏi phòng
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmKickId(null)}
+                              className="btn-paper px-2 py-1 rounded-lg text-[11px] font-semibold"
+                            >
+                              Huỷ
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}

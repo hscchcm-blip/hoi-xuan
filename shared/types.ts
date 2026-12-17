@@ -77,7 +77,11 @@ export interface BauCuaState {
   roundNumber: number;
   shakeUntil: number | null;
   bets: Record<string, Partial<Record<BauCuaMascot, number>>>;
+  /** True when the current viewer has at least 1 bet tap that can be undone */
+  canUndo?: boolean;
   dice: [BauCuaMascot, BauCuaMascot, BauCuaMascot] | null;
+  /** Dealer/Host-only dice sent during `peeking` so they can drag-peek ("Hé Bát") before revealing! */
+  peekDice?: [BauCuaMascot, BauCuaMascot, BauCuaMascot] | null;
   lastPayouts: Record<string, number>;
   history: Array<{
     round: number;
@@ -87,8 +91,9 @@ export interface BauCuaState {
 
 /* ============ LÔ TÔ ============ */
 export type LotoSheetColor = 'rose' | 'gold' | 'jade' | 'indigo' | 'amber';
-export type LotoPhase = 'buying' | 'playing' | 'won';
+export type LotoPhase = 'buying' | 'playing' | 'kinh_window' | 'won';
 export type LotoTicketApprovalStatus = 'pending' | 'paid_claimed' | 'approved';
+export type LotoSettlementMode = 'cash_qr' | 'ledger';
 
 export interface LotoTicket {
   id: string;
@@ -118,6 +123,8 @@ export interface LotoState {
   ticketPrice: number;
   /** When true (default), non-host buyers must be approved by Host after paying before drawing starts */
   requireApproval: boolean;
+  /** 'cash_qr' = paid upfront cash/QR per round (does NOT double-count into shared Ledger!); 'ledger' = recorded into shared Ledger */
+  settlementMode: LotoSettlementMode;
   /** Pot of approved tickets (in points) */
   pot: number;
   /** Total points of unapproved tickets waiting for Host confirmation */
@@ -129,6 +136,10 @@ export interface LotoState {
   currentNumber: number | null;
   currentChant: string | null;
   winners: LotoWinner[];
+  /** Timestamp when the 5s Đồng Kinh (shared pot) window closes */
+  kinhWindowEndsAt: number | null;
+  /** Per-player cooldown timestamp after a false Kinh (5s anti-spam lock) */
+  falseKinhCooldownUntil?: number | null;
   /** Players who are 1 number away from Kinh (shown on TV & header for excitement!) */
   waitingPlayers: Array<{ playerId: string; playerName: string; remaining: number }>;
   autoCallSec: number | null;
@@ -213,6 +224,15 @@ export interface BaiCaoState {
   hands: Record<string, BaiCaoPlayerHand>;
 }
 
+export interface RoomHouseRules {
+  /** Xì Bàng (AA) payout multiplier: x2 (default) or x3 */
+  xiBangMultiplier: 2 | 3;
+  /** When true, Quắc nặng (>27) loses even if the opponent busted 22..27 */
+  xiDachHeavyBustPenalty: boolean;
+  /** When true, Sáp 3 (3-3-3) beats Sáp Át (A-A-A) in Bài Cào */
+  baiCaoSapThreeHighest: boolean;
+}
+
 /* ============ ROOM PUBLIC STATE ============ */
 export interface RoomPublicState {
   code: string;
@@ -221,6 +241,10 @@ export interface RoomPublicState {
   dealerId: string;
   activeGame: GameType;
   pointValueVnd: number;
+  /** When true, new guests cannot join (returning members still reconnect smoothly) */
+  locked: boolean;
+  /** Configurable regional Vietnamese Tết house rules */
+  houseRules: RoomHouseRules;
   /** Optional compressed QR code image (bank / MoMo / ZaloPay) uploaded by the Host */
   hostQrImage?: string | null;
   /** Optional short caption/note under Host's uploaded QR */

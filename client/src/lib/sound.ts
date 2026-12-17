@@ -18,13 +18,15 @@ interface StaticVoiceManifest {
 }
 
 const VOICE_PREF_KEY = 'hoixuan_vieneu_voice';
-const LOTO_BGM_KEY = 'hoixuan_loto_bgm';
+const VOICE_ENABLED_KEY = 'hoixuan_voice_enabled_explicit';
+const LOTO_BGM_KEY = 'hoixuan_loto_bgm_explicit';
 const LOTO_BGM_VOL_KEY = 'hoixuan_loto_bgm_vol';
 const MAX_BLOB_CACHE = 120;
 
 let audioCtx: AudioContext | null = null;
 let muted = false;
 let voiceEnabled = true;
+let lotoBgmRuntimeEnabled = true;
 let activeAudioEl: HTMLAudioElement | null = null;
 let speakSeq = 0;
 let previewCounter = 0;
@@ -77,17 +79,22 @@ export function setSoundMuted(value: boolean) {
 export function isLotoBgmEnabled(): boolean {
   try {
     const raw = localStorage.getItem(LOTO_BGM_KEY);
-    return raw === null ? true : raw === '1';
-  } catch {
-    return true;
-  }
-}
-
-export function setLotoBgmEnabled(enabled: boolean) {
-  try {
-    localStorage.setItem(LOTO_BGM_KEY, enabled ? '1' : '0');
+    if (raw === '1') return true;
+    if (raw === '0') return false;
   } catch {
     // ignore
+  }
+  return lotoBgmRuntimeEnabled;
+}
+
+export function setLotoBgmEnabled(enabled: boolean, persistExplicit = true) {
+  lotoBgmRuntimeEnabled = enabled;
+  if (persistExplicit) {
+    try {
+      localStorage.setItem(LOTO_BGM_KEY, enabled ? '1' : '0');
+    } catch {
+      // ignore
+    }
   }
   if (!enabled) {
     if (lotoBgmEl) {
@@ -99,6 +106,40 @@ export function setLotoBgmEnabled(enabled: boolean) {
     }
   } else if (lotoBgmWantPlay && !muted) {
     tryPlayLotoBgm();
+  }
+}
+
+/**
+ * 1-Speaker Living-Room Audio Smart Default:
+ * - Host phone & TV screen play Trâm Anh voice + Lô Tô BGM by default.
+ * - Guest phones default voice & BGM OFF to prevent 12-phone echo in the same living room
+ *   (guests can still tap 1 button to enable if playing remotely, saved in localStorage!).
+ */
+export function applyDefaultAudioForRole(role: 'host' | 'guest' | 'tv') {
+  const defaultOn = role === 'host' || role === 'tv';
+  let hasExplicitVoice = false;
+  let hasExplicitBgm = false;
+  try {
+    const vRaw = localStorage.getItem(VOICE_ENABLED_KEY);
+    if (vRaw === '1' || vRaw === '0') {
+      hasExplicitVoice = true;
+      voiceEnabled = vRaw === '1';
+    }
+    const bRaw = localStorage.getItem(LOTO_BGM_KEY);
+    if (bRaw === '1' || bRaw === '0') {
+      hasExplicitBgm = true;
+      lotoBgmRuntimeEnabled = bRaw === '1';
+    }
+  } catch {
+    // ignore
+  }
+
+  if (!hasExplicitVoice) {
+    voiceEnabled = defaultOn;
+    if (!defaultOn) stopCurrentVoice();
+  }
+  if (!hasExplicitBgm) {
+    setLotoBgmEnabled(defaultOn, false);
   }
 }
 
@@ -223,8 +264,15 @@ export function isVoiceEnabled(): boolean {
   return voiceEnabled;
 }
 
-export function setVoiceEnabled(value: boolean) {
+export function setVoiceEnabled(value: boolean, persistExplicit = true) {
   voiceEnabled = value;
+  if (persistExplicit) {
+    try {
+      localStorage.setItem(VOICE_ENABLED_KEY, value ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }
   if (!value) stopCurrentVoice();
 }
 

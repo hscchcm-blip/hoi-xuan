@@ -5,9 +5,16 @@ import type {
   LotoSheetColor,
   LotoTicket,
   Rank,
+  RoomHouseRules,
   Suit,
   XiDachEval,
 } from './types.js';
+
+export const DEFAULT_HOUSE_RULES: RoomHouseRules = {
+  xiBangMultiplier: 2,
+  xiDachHeavyBustPenalty: false,
+  baiCaoSapThreeHighest: false,
+};
 
 /* =========================================================
  * 1. BẦU CUA TÔM CÁ
@@ -551,16 +558,18 @@ function cardBaseValueXiDach(rank: Rank): number {
  */
 export function evaluateXiDachHand(
   cards: Card[],
-  isDealer = false
+  isDealer = false,
+  rules: Partial<RoomHouseRules> = DEFAULT_HOUSE_RULES
 ): XiDachEval {
   if (cards.length === 2) {
     const [c1, c2] = cards;
     if (c1.rank === 'A' && c2.rank === 'A') {
+      const mult = rules.xiBangMultiplier === 3 ? 3 : 2;
       return {
         category: 'xi_bang',
         score: 21,
-        label: 'Xì Bàng',
-        multiplier: 2,
+        label: mult === 3 ? 'Xì Bàng (x3)' : 'Xì Bàng',
+        multiplier: mult,
       };
     }
     const isTen = (r: Rank) => r === '10' || r === 'J' || r === 'Q' || r === 'K';
@@ -662,7 +671,8 @@ export interface XiDachCompareResult {
 export function compareXiDachHands(
   playerEval: XiDachEval,
   dealerEval: XiDachEval,
-  bet: number
+  bet: number,
+  rules: Partial<RoomHouseRules> = DEFAULT_HOUSE_RULES
 ): XiDachCompareResult {
   const rankOrder: Record<string, number> = {
     xi_bang: 4,
@@ -719,8 +729,24 @@ export function compareXiDachHands(
   const pNon = playerEval.category === 'non';
   const dNon = dealerEval.category === 'non';
 
-  // Both busted => Push (Hoà cả làng)
+  // Both busted => Push by default, or heavy-bust (>27) penalty if house rule enabled!
   if (pBust && dBust) {
+    if (rules.xiDachHeavyBustPenalty) {
+      if (playerEval.category === 'quac_nang' && dealerEval.category !== 'quac_nang') {
+        return {
+          outcome: 'lose',
+          playerDelta: -bet,
+          reason: `Quắc nặng (${playerEval.score} > 27) bị đền dù Cái quắc ${dealerEval.score}`,
+        };
+      }
+      if (dealerEval.category === 'quac_nang' && playerEval.category !== 'quac_nang') {
+        return {
+          outcome: 'win',
+          playerDelta: bet,
+          reason: `Cái quắc nặng (${dealerEval.score} > 27) đền bàn!`,
+        };
+      }
+    }
     return {
       outcome: 'push',
       playerDelta: 0,
@@ -803,10 +829,10 @@ function cardValueBaiCao(rank: Rank): number {
   return parseInt(rank, 10);
 }
 
-function sapRankOrder(rank: Rank): number {
-  // Traditional order for Sáp: 3 > A > K > Q > J > 10 > 9 > ... > 2?
-  // Keep intuitive rank order: A > K > Q > J > 10 > 9 > ... > 2
-  const order: Rank[] = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
+function sapRankOrder(rank: Rank, threeHighest = false): number {
+  const order: Rank[] = threeHighest
+    ? ['2', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '3']
+    : ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
   return order.indexOf(rank) + 1;
 }
 
@@ -816,7 +842,10 @@ function sapRankOrder(rank: Rank): number {
  * - Ba Tây / Ba Cào (3 face cards J/Q/K) => category 'ba_tay', multiplier 2, rankScore 200
  * - Điểm (sum % 10): 9 nút .. 0 nút (Bù) => category 'diem', multiplier 1, rankScore 0..9
  */
-export function evaluateBaiCaoHand(cards: Card[]): BaiCaoEval {
+export function evaluateBaiCaoHand(
+  cards: Card[],
+  rules: Partial<RoomHouseRules> = DEFAULT_HOUSE_RULES
+): BaiCaoEval {
   if (cards.length !== 3) {
     return {
       category: 'diem',
@@ -834,7 +863,7 @@ export function evaluateBaiCaoHand(cards: Card[]): BaiCaoEval {
     return {
       category: 'sap',
       points: 10,
-      rankScore: 300 + sapRankOrder(c1.rank),
+      rankScore: 300 + sapRankOrder(c1.rank, Boolean(rules.baiCaoSapThreeHighest)),
       label: `Sáp ${c1.rank}`,
       multiplier: 2,
     };

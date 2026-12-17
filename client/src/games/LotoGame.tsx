@@ -152,6 +152,7 @@ export const LotoGame: React.FC<LotoGameProps> = ({
   const [voiceOn, setVoiceOn] = useState(isVoiceEnabled());
   const [bgmOn, setBgmOn] = useState(isLotoBgmEnabled());
   const [bgmVol, setBgmVol] = useState(getLotoBgmVolume());
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Host QR uploader & start confirmation states
   const [showHostQrPanel, setShowHostQrPanel] = useState(false);
@@ -161,10 +162,17 @@ export const LotoGame: React.FC<LotoGameProps> = ({
   const [guestQrMode, setGuestQrMode] = useState<'uploaded' | 'vietqr'>('uploaded');
   const [zoomQrSrc, setZoomQrSrc] = useState<{ src: string; title: string; subtitle?: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const finalizedWindowRef = useRef<number | null>(null);
 
   useEffect(() => {
     setQrNoteInput(room.hostQrNote ?? '');
   }, [room.hostQrNote]);
+
+  // Keep local voice/BGM button state synced with role-based default audio
+  useEffect(() => {
+    setVoiceOn(isVoiceEnabled());
+    setBgmOn(isLotoBgmEnabled());
+  }, [room.hostId, myPlayerId]);
 
   const prevNumberRef = useRef<number | null>(room.loto.currentNumber);
   const prevPhaseRef = useRef(room.loto.phase);
@@ -201,6 +209,38 @@ export const LotoGame: React.FC<LotoGameProps> = ({
   const myReadyKinh = myApprovedTickets.some(
     (t) => verifyLotoKinh(t, loto.drawnNumbers) !== null
   );
+  const myAlreadyClaimedKinh = loto.winners.some((w) => w.playerId === myPlayerId);
+  const falseKinhCooldownSec =
+    loto.falseKinhCooldownUntil && loto.falseKinhCooldownUntil > nowMs
+      ? Math.max(1, Math.ceil((loto.falseKinhCooldownUntil - nowMs) / 1000))
+      : 0;
+  const kinhWindowSec =
+    loto.phase === 'kinh_window' && loto.kinhWindowEndsAt
+      ? Math.max(0, Math.ceil((loto.kinhWindowEndsAt - nowMs) / 1000))
+      : 0;
+
+  // Live 250ms countdown ticker during 5s Đồng Kinh window or 5s False-Kinh cooldown
+  useEffect(() => {
+    const needTick =
+      (loto.phase === 'kinh_window' && Boolean(loto.kinhWindowEndsAt)) ||
+      Boolean(loto.falseKinhCooldownUntil && loto.falseKinhCooldownUntil > Date.now());
+    if (!needTick) return;
+    setNowMs(Date.now());
+    const t = window.setInterval(() => setNowMs(Date.now()), 250);
+    return () => window.clearInterval(t);
+  }, [loto.phase, loto.kinhWindowEndsAt, loto.falseKinhCooldownUntil]);
+
+  // Auto-finalize Đồng Kinh once the 5s window expires (serverless-safe!)
+  useEffect(() => {
+    if (loto.phase !== 'kinh_window' || !loto.kinhWindowEndsAt) {
+      finalizedWindowRef.current = null;
+      return;
+    }
+    if (nowMs >= loto.kinhWindowEndsAt && finalizedWindowRef.current !== loto.kinhWindowEndsAt) {
+      finalizedWindowRef.current = loto.kinhWindowEndsAt;
+      emitRoomAction('loto_finalize_kinh', { code: room.code });
+    }
+  }, [loto.phase, loto.kinhWindowEndsAt, nowMs, room.code]);
 
   // Announce drawn number via VieNeu multi-voice & multi-variant chants
   useEffect(() => {
@@ -481,7 +521,16 @@ export const LotoGame: React.FC<LotoGameProps> = ({
               <strong className="text-[#B8221A]">
                 {loto.pot}đ ({formatVnd(loto.pot * room.pointValueVnd)})
               </strong>
+              {' · '}
+              <span className="font-semibold text-[#1D3A5C]">
+                {loto.settlementMode === 'cash_qr' ? 'Tiền tươi/QR' : 'Ghi Sổ Điểm'}
+              </span>
             </p>
+            {!isHost && !voiceOn && !bgmOn && (
+              <p className="text-[10px] text-[#614938]/85">
+                Loa máy khách tự tắt để tránh vang phòng — bấm biểu tượng Loa/Nhạc góc trên nếu chơi từ xa.
+              </p>
+            )}
           </div>
 
           {/* Phase 1: BUYING */}
@@ -538,6 +587,28 @@ export const LotoGame: React.FC<LotoGameProps> = ({
                         />
                         Chủ phòng duyệt đóng tiền trước khi quay
                       </label>
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                        <span className="text-[11px] font-semibold text-[#614938]">
+                          Tính tiền:
+                        </span>
+                        {[
+                          { id: 'cash_qr' as const, label: 'Tiền tươi / QR từng ván' },
+                          { id: 'ledger' as const, label: 'Ghi Sổ Điểm chung' },
+                        ].map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => runAction('loto_set_settlement_mode', { mode: m.id })}
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-colors ${
+                              loto.settlementMode === m.id
+                                ? 'bg-[#1D3A5C] text-[#FFFBF0]'
+                                : 'bg-[#FFFBF0] text-[#614938] border border-[#D7C39C]'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1022,9 +1093,35 @@ export const LotoGame: React.FC<LotoGameProps> = ({
             </div>
           )}
 
-          {/* Phase 2: PLAYING */}
-          {loto.phase === 'playing' && (
+          {/* Phase 2 & 2b: PLAYING or 5s ĐỒNG KINH WINDOW */}
+          {(loto.phase === 'playing' || loto.phase === 'kinh_window') && (
             <div className="space-y-2.5">
+              {/* 5s Đồng Kinh Shared-Pot Countdown Banner */}
+              {loto.phase === 'kinh_window' && (
+                <div className="p-3 rounded-xl bg-[#FFF3CC] border-2 border-[#C68616] space-y-2 animate-ball-pop">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-display text-sm sm:text-base font-extrabold text-[#B8221A]">
+                      ĐỒNG KINH! {loto.winners.map((w) => w.playerName).join(', ')} vừa hô KINH!
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#B8221A] text-[#FFFBF0] text-xs font-extrabold num shrink-0">
+                      {kinhWindowSec}s
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-semibold text-[#7A4B08]">
+                    Có người khác cũng vừa đủ 5 số cùng hàng! Bấm <strong>HÔ KINH</strong> ngay trong {kinhWindowSec} giây để chia đều hũ!
+                  </p>
+                  {isHost && (
+                    <button
+                      type="button"
+                      onClick={() => runAction('loto_finalize_kinh')}
+                      className="btn-indigo w-full py-1.5 rounded-lg text-xs font-bold"
+                    >
+                      Chốt Giải Ngay
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Current Drawn Ball + Traditional Chant */}
               <div className="flex items-center gap-3 p-3 rounded-xl bg-[#F5E9CE] border border-[#D7C39C]">
                 <div
@@ -1083,7 +1180,7 @@ export const LotoGame: React.FC<LotoGameProps> = ({
               )}
 
               {/* Host-only Caller Controls */}
-              {isHost && (
+              {isHost && loto.phase === 'playing' && (
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
@@ -1120,18 +1217,25 @@ export const LotoGame: React.FC<LotoGameProps> = ({
               )}
 
               {/* Desktop / Landscape KINH button inside left column */}
-              {myApprovedTickets.length > 0 && (
+              {myApprovedTickets.length > 0 && !myAlreadyClaimedKinh && (
                 <button
                   type="button"
+                  disabled={falseKinhCooldownSec > 0}
                   onClick={() => runAction('loto_claim_kinh')}
-                  className={`hidden sm:flex w-full py-3 rounded-xl font-display text-lg font-extrabold tracking-wide shadow-md items-center justify-center gap-2 transition-all ${
+                  className={`hidden sm:flex w-full py-3 rounded-xl font-display text-lg font-extrabold tracking-wide shadow-md items-center justify-center gap-2 transition-all disabled:opacity-60 ${
                     myReadyKinh
                       ? 'bg-[#1B6B45] text-[#FFFBF0] border-2 border-[#E4AE3B] ring-4 ring-[#1B6B45]/25'
                       : 'btn-vermilion'
                   }`}
                 >
                   <CheckCircle2 className="w-5 h-5" />
-                  {myReadyKinh ? 'ĐỦ 5 SỐ RỒI — HÔ KINH NGAY!' : 'HÔ KINH!'}
+                  {falseKinhCooldownSec > 0
+                    ? `Kinh hụt — khoá ${falseKinhCooldownSec}s`
+                    : loto.phase === 'kinh_window'
+                      ? 'BẤM HÔ KINH CHIA HŨ NGAY!'
+                      : myReadyKinh
+                        ? 'ĐỦ 5 SỐ RỒI — HÔ KINH NGAY!'
+                        : 'HÔ KINH!'}
                 </button>
               )}
             </div>
@@ -1140,28 +1244,74 @@ export const LotoGame: React.FC<LotoGameProps> = ({
           {/* Phase 3: WON */}
           {loto.phase === 'won' && loto.winners.length > 0 && (
             <div className="space-y-3">
-              <div className="p-4 rounded-xl bg-[#FFF6DC] border-2 border-[#C68616] text-center space-y-1.5">
+              <div className="p-4 rounded-xl bg-[#FFF6DC] border-2 border-[#C68616] text-center space-y-2">
                 <div className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-[#B8221A] text-[#FFFBF0] mx-auto shadow-sm">
                   <Trophy className="w-5 h-5" />
                 </div>
                 <h3 className="font-display text-xl font-extrabold text-[#B8221A]">
-                  KINH RỒI! {loto.winners[0].playerName} THẮNG HŨ!
+                  {loto.winners.length === 1
+                    ? `KINH RỒI! ${loto.winners[0].playerName} THẮNG HŨ!`
+                    : `ĐỒNG KINH! ${loto.winners.map((w) => w.playerName).join(' & ')} CHIA HŨ!`}
                 </h3>
-                <p className="text-xs sm:text-sm font-bold text-[#23140D] num">
-                  Trúng {loto.winners[0].payout}đ (
-                  {formatVnd(loto.winners[0].payout * room.pointValueVnd)}) · Khung{' '}
-                  {Math.floor(loto.winners[0].rowIndex / 3) + 1}, Hàng{' '}
-                  {(loto.winners[0].rowIndex % 3) + 1}
-                </p>
-                <div className="flex items-center justify-center gap-1.5 pt-1">
-                  {loto.winners[0].rowNumbers.map((n) => (
-                    <span
-                      key={n}
-                      className="w-8 h-8 rounded-full bg-[#1B6B45] text-[#FFFBF0] font-bold text-xs flex items-center justify-center num shadow-xs"
-                    >
-                      {n}
-                    </span>
-                  ))}
+
+                <div className="space-y-2 pt-0.5">
+                  {loto.winners.map((w) => {
+                    const winnerPlayer = room.players.find((p) => p.id === w.playerId);
+                    const prizeVnd = w.payout * room.pointValueVnd;
+                    const canShowWinnerQr =
+                      loto.settlementMode === 'cash_qr' &&
+                      w.playerId !== room.hostId &&
+                      Boolean(winnerPlayer?.bankInfo?.accountNumber);
+                    return (
+                      <div
+                        key={w.playerId}
+                        className="rounded-xl bg-[#FFFDF7] border border-[#E5D7BC] p-2.5 space-y-1.5"
+                      >
+                        <p className="text-xs sm:text-sm font-bold text-[#23140D] num">
+                          {loto.winners.length > 1 ? `${w.playerName}: ` : ''}
+                          Nhận <strong className="text-[#1B6B45]">{w.payout}đ</strong> (
+                          {formatVnd(prizeVnd)}) · Khung {Math.floor(w.rowIndex / 3) + 1}, Hàng{' '}
+                          {(w.rowIndex % 3) + 1}
+                        </p>
+                        <div className="flex items-center justify-center gap-1.5">
+                          {w.rowNumbers.map((n) => (
+                            <span
+                              key={n}
+                              className="w-7 h-7 rounded-full bg-[#1B6B45] text-[#FFFBF0] font-bold text-xs flex items-center justify-center num shadow-xs"
+                            >
+                              {n}
+                            </span>
+                          ))}
+                        </div>
+                        {canShowWinnerQr && winnerPlayer?.bankInfo && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setZoomQrSrc({
+                                src: buildVietQrUrl(
+                                  winnerPlayer.bankInfo!,
+                                  prizeVnd,
+                                  `Tra thuong Loto Hoi Xuan ${room.code} ${w.playerName}`
+                                ),
+                                title: `Trả thưởng ${formatVnd(prizeVnd)} cho ${w.playerName}`,
+                                subtitle: `${winnerPlayer.bankInfo!.bankCode} · ${winnerPlayer.bankInfo!.accountNumber}`,
+                              })
+                            }
+                            className="btn-indigo inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold mt-1"
+                          >
+                            <QrCode className="w-3.5 h-3.5" />
+                            VietQR Trả Thưởng ({formatVnd(prizeVnd)})
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="text-[11px] font-semibold text-[#614938] pt-0.5">
+                  {loto.settlementMode === 'cash_qr'
+                    ? 'Ván tiền tươi/QR — Chủ phòng trả thưởng trực tiếp, không cộng trùng vào Sổ Điểm chung.'
+                    : 'Đã tự động cộng trừ vào Sổ Điểm chung của phòng.'}
                 </div>
               </div>
 
@@ -1381,34 +1531,42 @@ export const LotoGame: React.FC<LotoGameProps> = ({
       </div>
 
       {/* Mobile Portrait Sticky Bottom Dock: HÔ KINH + Quick Host Draw */}
-      {loto.phase === 'playing' && (myApprovedTickets.length > 0 || isHost) && (
-        <div className="sm:hidden fixed inset-x-0 bottom-0 z-30 bg-[#FFFBF0]/95 backdrop-blur-sm border-t border-[#D7C39C] px-3 pt-2 safe-bottom flex items-center gap-2 shadow-[0_-4px_16px_rgba(35,20,13,0.1)]">
-          {isHost && (
-            <button
-              type="button"
-              onClick={() => runAction('loto_draw')}
-              className="btn-indigo inline-flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-xl text-xs font-bold shrink-0"
-            >
-              <Play className="w-4 h-4" />
-              Quay ({loto.currentNumber ?? '—'})
-            </button>
-          )}
-          {myApprovedTickets.length > 0 && (
-            <button
-              type="button"
-              onClick={() => runAction('loto_claim_kinh')}
-              className={`flex-1 py-3 rounded-xl font-display text-base font-extrabold tracking-wide flex items-center justify-center gap-1.5 transition-all ${
-                myReadyKinh
-                  ? 'bg-[#1B6B45] text-[#FFFBF0] border-2 border-[#E4AE3B] shadow-md'
-                  : 'btn-vermilion'
-              }`}
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              {myReadyKinh ? 'ĐỦ 5 SỐ — HÔ KINH!' : 'HÔ KINH!'}
-            </button>
-          )}
-        </div>
-      )}
+      {(loto.phase === 'playing' || loto.phase === 'kinh_window') &&
+        (myApprovedTickets.length > 0 || isHost) && (
+          <div className="sm:hidden fixed inset-x-0 bottom-0 z-30 bg-[#FFFBF0]/95 backdrop-blur-sm border-t border-[#D7C39C] px-3 pt-2 safe-bottom flex items-center gap-2 shadow-[0_-4px_16px_rgba(35,20,13,0.1)]">
+            {isHost && loto.phase === 'playing' && (
+              <button
+                type="button"
+                onClick={() => runAction('loto_draw')}
+                className="btn-indigo inline-flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-xl text-xs font-bold shrink-0"
+              >
+                <Play className="w-4 h-4" />
+                Quay ({loto.currentNumber ?? '—'})
+              </button>
+            )}
+            {myApprovedTickets.length > 0 && !myAlreadyClaimedKinh && (
+              <button
+                type="button"
+                disabled={falseKinhCooldownSec > 0}
+                onClick={() => runAction('loto_claim_kinh')}
+                className={`flex-1 py-3 rounded-xl font-display text-base font-extrabold tracking-wide flex items-center justify-center gap-1.5 transition-all disabled:opacity-60 ${
+                  myReadyKinh
+                    ? 'bg-[#1B6B45] text-[#FFFBF0] border-2 border-[#E4AE3B] shadow-md'
+                    : 'btn-vermilion'
+                }`}
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                {falseKinhCooldownSec > 0
+                  ? `Khoá ${falseKinhCooldownSec}s`
+                  : loto.phase === 'kinh_window'
+                    ? `HÔ KINH CHIA HŨ (${kinhWindowSec}s)!`
+                    : myReadyKinh
+                      ? 'ĐỦ 5 SỐ — HÔ KINH!'
+                      : 'HÔ KINH!'}
+              </button>
+            )}
+          </div>
+        )}
 
       {/* Fullscreen QR Zoom Lightbox */}
       {zoomQrSrc && (
