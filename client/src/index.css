@@ -1,0 +1,353 @@
+@import "tailwindcss";
+
+:root {
+  --paper: #faf3e3;
+  --paper-elevated: #fffbf0;
+  --paper-recessed: #efe3c8;
+  --paper-border: #d7c39c;
+  --ink: #23140d;
+  --ink-soft: #614938;
+  --vermilion: #b8221a;
+  --vermilion-deep: #8c1712;
+  --gold: #c68616;
+  --gold-soft: #f5e2b3;
+  --indigo: #1d3a5c;
+  --jade: #1b6b45;
+  --font-display: 'Noto Serif', Georgia, serif;
+  --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  caret-color: var(--vermilion);
+  overscroll-behavior-y: contain;
+}
+
+::selection {
+  background-color: rgba(184, 34, 26, 0.18);
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--vermilion);
+  outline-offset: 2px;
+}
+
+/* Custom warm Dó-paper scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--paper-recessed);
+}
+::-webkit-scrollbar-thumb {
+  background: #c7ad82;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #a98b5b;
+}
+
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Safe-area inset helpers for notched phones in portrait & landscape */
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+}
+.safe-x {
+  padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+}
+
+/* Subtle paper surface card with grounded elevation */
+.paper-card {
+  background-color: var(--paper-elevated);
+  border: 1px solid var(--paper-border);
+  border-radius: 14px;
+  box-shadow: 0 2px 10px rgba(35, 20, 13, 0.06);
+}
+
+.paper-recessed {
+  background-color: var(--paper-recessed);
+  border: 1px solid rgba(138, 108, 66, 0.25);
+  border-radius: 12px;
+}
+
+/* Rich Dong Ho crimson lacquer tabletop felt for Xì Dách & Bài Cào */
+.tet-felt {
+  position: relative;
+  border-radius: 16px;
+  overflow: hidden;
+  background-color: #7c1510;
+  background-image: url('/art/tet-table-felt.jpg');
+  background-size: 100% 100%;
+  background-position: center;
+  padding: 1.45rem 1.1rem !important;
+  border: 2px solid #c68616;
+  box-shadow: inset 0 0 28px rgba(35, 10, 6, 0.45), 0 6px 18px rgba(35, 20, 13, 0.16);
+  color: #fffbf0;
+}
+
+.btn-vermilion {
+  background-color: var(--vermilion);
+  color: #fffbf0;
+  border: 1px solid var(--vermilion-deep);
+  box-shadow: 0 3px 10px rgba(140, 23, 18, 0.24);
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, box-shadow 150ms ease;
+}
+.btn-vermilion:hover:not(:disabled) {
+  background-color: var(--vermilion-deep);
+}
+.btn-vermilion:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+.btn-vermilion:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.btn-indigo {
+  background-color: var(--indigo);
+  color: #fffbf0;
+  border: 1px solid #132842;
+  box-shadow: 0 3px 10px rgba(29, 58, 92, 0.2);
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease;
+}
+.btn-indigo:hover:not(:disabled) {
+  background-color: #142a44;
+}
+.btn-indigo:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+.btn-indigo:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.btn-gold {
+  background-color: #d49622;
+  color: #23140d;
+  border: 1px solid #a87010;
+  box-shadow: 0 3px 10px rgba(168, 112, 16, 0.25);
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease;
+}
+.btn-gold:hover:not(:disabled) {
+  background-color: #c68616;
+}
+.btn-gold:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+.btn-gold:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.btn-paper {
+  background-color: var(--paper-elevated);
+  color: var(--ink);
+  border: 1px solid var(--paper-border);
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+.btn-paper:hover:not(:disabled) {
+  background-color: #f6ebd3;
+  border-color: #bfa273;
+}
+.btn-paper:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.btn-paper:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Purposeful authored game animations */
+@keyframes bowl-shake {
+  0%, 100% { transform: translate(0, 0) rotate(0deg) scale(1); }
+  12% { transform: translate(-11px, -6px) rotate(-7deg) scale(1.03); }
+  25% { transform: translate(12px, 5px) rotate(8deg) scale(1.04); }
+  37% { transform: translate(-10px, 7px) rotate(-6deg) scale(1.02); }
+  50% { transform: translate(11px, -7px) rotate(7deg) scale(1.04); }
+  62% { transform: translate(-9px, -4px) rotate(-8deg) scale(1.03); }
+  75% { transform: translate(10px, 6px) rotate(6deg) scale(1.02); }
+  88% { transform: translate(-6px, -3px) rotate(-4deg) scale(1.01); }
+}
+
+.animate-bowl-shake {
+  animation: bowl-shake 0.44s cubic-bezier(0.36, 0.07, 0.19, 0.97) infinite;
+}
+
+@keyframes ball-pop {
+  0% { transform: scale(0.76); }
+  60% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+
+.animate-ball-pop {
+  animation: ball-pop 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes card-reveal {
+  0% { transform: translateY(6px) scale(0.92); opacity: 0.7; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+.animate-card-reveal {
+  animation: card-reveal 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes dice-land {
+  0% { transform: translateY(-14px) scale(0.86) rotate(-8deg); opacity: 0.2; }
+  70% { transform: translateY(2px) scale(1.04) rotate(2deg); opacity: 1; }
+  100% { transform: translateY(0) scale(1) rotate(0deg); opacity: 1; }
+}
+
+.animate-dice-land {
+  animation: dice-land 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes stamp-press {
+  0% { transform: scale(1.24); opacity: 0.65; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.loto-stamp {
+  animation: stamp-press 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Blend Dong Ho artwork cream backgrounds softly onto paper cards */
+.art-blend {
+  mix-blend-mode: multiply;
+}
+
+/* =========================================================================
+ * MOBILE LANDSCAPE OPTIMIZATION (Phones rotated sideways: 640..950 x 340..520)
+ * Gives native 2-column side-by-side layouts and a 1-row ultra-slim header!
+ * ========================================================================= */
+.room-header-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.room-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.room-header-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.25rem;
+}
+@media (min-width: 640px) {
+  .room-header-tabs {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+  }
+}
+
+.game-split {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .room-header-inner {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-top: 0.25rem !important;
+    padding-bottom: 0.25rem !important;
+  }
+  .room-header-top {
+    display: contents;
+  }
+  .room-header-tabs {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    order: 2;
+    flex: 1;
+    justify-content: center;
+  }
+  .room-header-left {
+    order: 1;
+  }
+  .room-header-right {
+    order: 3;
+  }
+
+  .room-main {
+    max-width: 100% !important;
+    padding-top: 0.5rem !important;
+    padding-bottom: 0.5rem !important;
+  }
+
+  .game-split {
+    display: grid;
+    grid-template-columns: minmax(240px, 38%) minmax(0, 1fr);
+    gap: 0.75rem;
+    align-items: start;
+  }
+
+  .game-split-cards {
+    display: grid;
+    grid-template-columns: minmax(0, 56%) minmax(0, 44%);
+    gap: 0.75rem;
+    align-items: start;
+  }
+
+  .ls-sticky {
+    position: sticky;
+    top: 3.15rem;
+  }
+
+  .ls-compact-hide {
+    display: none !important;
+  }
+}
+
+/* Desktop wide screens also benefit from crisp side-by-side Lô Tô & Bầu Cua */
+@media (min-width: 960px) {
+  .game-split {
+    display: grid;
+    grid-template-columns: minmax(300px, 38%) minmax(0, 1fr);
+    gap: 1.25rem;
+    align-items: start;
+  }
+  .game-split-cards {
+    display: grid;
+    grid-template-columns: minmax(0, 58%) minmax(0, 42%);
+    gap: 1.25rem;
+    align-items: start;
+  }
+  .ls-sticky {
+    position: sticky;
+    top: 6.25rem;
+  }
+}

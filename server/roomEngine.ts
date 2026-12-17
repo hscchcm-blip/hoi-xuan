@@ -1,0 +1,1464 @@
+import crypto from 'node:crypto';
+import {
+  BAU_CUA_IDS,
+  BAU_CUA_MASCOTS,
+  LOTO_COLORS,
+  calculateBauCuaPayouts,
+  compareXiDachHands,
+  createShuffledDeck,
+  evaluateBaiCaoHand,
+  evaluateXiDachHand,
+  generateLotoTicket,
+  getLotoChant,
+  getTicketMinRemaining,
+  rollBauCuaDice,
+  settleBaiCaoDealerMode,
+  settleBaiCaoPotMode,
+  verifyLotoKinh,
+} from '../shared/games.js';
+import { calculateSettlements } from '../shared/ledger.js';
+import type {
+  BaiCaoMode,
+  BankInfo,
+  BauCuaMascot,
+  Card,
+  GameType,
+  LotoTicket,
+  Player,
+  RoomPublicState,
+  RoundRecord,
+  XiDachEval,
+} from '../shared/types.js';
+
+export interface StoredXiDachHand {
+  bet: number;
+  cards: Card[];
+  status: 'betting' | 'playing' | 'stood' | 'busted' | 'instant' | 'ngu_linh' | 'checked';
+  outcome?: 'win' | 'lose' | 'push';
+  payout?: number;
+  reason?: string;
+  revealedToAll: boolean;
+}
+
+export interface StoredBaiCaoHand {
+  bet: number;
+  cards: Card[];
+  peeledCount: number;
+  ready: boolean;
+  outcome?: 'win' | 'lose' | 'push';
+  payout?: number;
+}
+
+/**
+ * 100% JSON-serializable room state stored in Supabase Postgres `rooms.state`
+ * (or in-memory when running offline on home Wi-Fi). Zero server timers.
+ */
+export interface StoredRoom {
+  code: string;
+  version: number;
+  hostId: string;
+  dealerId: string;
+  activeGame: GameType;
+  pointValueVnd: number;
+  players: Player[];
+  tokenToPlayerId: Record<string, string>;
+  history: RoundRecord[];
+  createdAt: number;
+  lastActivityAt: number;
+
+  baucua: {
+    phase: 'betting' | 'shaking' | 'peeking' | 'revealed';
+    roundNumber: number;
+    shakeUntil: number | null;
+    bets: Record<string, Partial<Record<BauCuaMascot, number>>>;
+    lastRoundBets: Record<string, Partial<Record<BauCuaMascot, number>>>;
+    dice: [BauCuaMascot, BauCuaMascot, BauCuaMascot] | null;
+    lastPayouts: Record<string, number>;
+    history: Array<{ round: number; dice: [BauCuaMascot, BauCuaMascot, BauCuaMascot] }>;
+  };
+
+  loto: {
+    phase: 'buying' | 'playing' | 'won';
+    roundNumber: number;
+    ticketPrice: number;
+    tickets: Record<string, LotoTicket[]>;
+    drawnNumbers: number[];
+    remainingPool: number[];
+    currentNumber: number | null;
+    currentChant: string | null;
+    winners: RoomPublicState['loto']['winners'];
+    autoCallSec: number | null;
+    lastFalseKinh: { playerName: string; at: number } | null;
+    pendingBotKinhId: string | null;
+  };
+
+  xidach: {
+    phase: 'betting' | 'players_turn' | 'dealer_turn' | 'settled';
+    roundNumber: number;
+    deck: Card[];
+    dealerCards: Card[];
+    dealerRevealed: boolean;
+    hands: Record<string, StoredXiDachHand>;
+    defaultBet: number;
+  };
+
+  baicao: {
+    mode: BaiCaoMode;
+    phase: 'betting' | 'peeling' | 'revealed';
+    roundNumber: number;
+    ante: number;
+    hands: Record<string, StoredBaiCaoHand>;
+  };
+}
+
+const ROOM_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const BOT_PROFILES = [
+  { name: 'Chú Tư', avatarId: 'nai' },
+  { name: 'Cô Ba', avatarId: 'ga' },
+  { name: 'Bác Bảy', avatarId: 'bau' },
+  { name: 'Út Mười', avatarId: 'ca' },
+  { name: 'Anh Hai', avatarId: 'cua' },
+  { name: 'Chị Năm', avatarId: 'tom' },
+];
+
+export function generateRoomCode(): string {
+  let code = '';
+  for (let i = 0; i < 4; i++) {
+    code += ROOM_ALPHABET[crypto.randomInt(ROOM_ALPHABET.length)];
+  }
+  return code;
+}
+
+export function createInitialRoom(params: {
+  code: string;
+  playerToken: string;
+  name: string;
+  avatarId?: string;
+  pointValueVnd?: number;
+  bankInfo?: BankInfo;
+}): { room: StoredRoom; playerId: string } {
+  const playerId = crypto.randomUUID();
+  const cleanName = params.name.trim().slice(0, 24) || 'Chủ Phòng';
+  const now = Date.now();
+
+  const player: Player = {
+    id: playerId,
+    name: cleanName,
+    avatarId: params.avatarId || 'ga',
+    balance: 0,
+    connected: true,
+    bankInfo: params.bankInfo,
+    joinedAt: now,
+  };
+
+  const room: StoredRoom = {
+    code: params.code.toUpperCase(),
+    version: 1,
+    hostId: playerId,
+    dealerId: playerId,
+    activeGame: 'lobby',
+    pointValueVnd:
+      params.pointValueVnd && params.pointValueVnd >= 100
+        ? Math.round(params.pointValueVnd)
+        : 1000,
+    players: [player],
+    tokenToPlayerId: { [params.playerToken]: playerId },
+    history: [],
+    createdAt: now,
+    lastActivityAt: now,
+    baucua: {
+      phase: 'betting',
+      roundNumber: 1,
+      shakeUntil: null,
+      bets: {},
+      lastRoundBets: {},
+      dice: null,
+      lastPayouts: {},
+      history: [],
+    },
+    loto: {
+      phase: 'buying',
+      roundNumber: 1,
+      ticketPrice: 10,
+      tickets: {},
+      drawnNumbers: [],
+      remainingPool: Array.from({ length: 90 }, (_, i) => i + 1),
+      currentNumber: null,
+      currentChant: null,
+      winners: [],
+      autoCallSec: null,
+      lastFalseKinh: null,
+      pendingBotKinhId: null,
+    },
+    xidach: {
+      phase: 'betting',
+      roundNumber: 1,
+      deck: [],
+      dealerCards: [],
+      dealerRevealed: false,
+      hands: {},
+      defaultBet: 10,
+    },
+    baicao: {
+      mode: 'dealer',
+      phase: 'betting',
+      roundNumber: 1,
+      ante: 10,
+      hands: {},
+    },
+  };
+
+  return { room, playerId };
+}
+
+export function joinOrReconnectPlayer(
+  room: StoredRoom,
+  params: {
+    playerToken: string;
+    name: string;
+    avatarId?: string;
+    bankInfo?: BankInfo;
+  }
+): string {
+  const existingId = room.tokenToPlayerId[params.playerToken];
+  if (existingId) {
+    const existing = room.players.find((p) => p.id === existingId);
+    if (existing) {
+      existing.connected = true;
+      if (params.name.trim()) existing.name = params.name.trim().slice(0, 24);
+      if (params.avatarId) existing.avatarId = params.avatarId;
+      if (params.bankInfo) existing.bankInfo = params.bankInfo;
+      room.lastActivityAt = Date.now();
+      return existingId;
+    }
+  }
+
+  if (room.players.length >= 24) {
+    throw new Error('Phòng đã đạt tối đa 24 người chơi.');
+  }
+
+  const playerId = crypto.randomUUID();
+  const cleanName = params.name.trim().slice(0, 24) || `Khách ${room.players.length + 1}`;
+  const avatarPool = ['nai', 'bau', 'ga', 'ca', 'cua', 'tom'];
+  const player: Player = {
+    id: playerId,
+    name: cleanName,
+    avatarId: params.avatarId || avatarPool[room.players.length % avatarPool.length],
+    balance: 0,
+    connected: true,
+    bankInfo: params.bankInfo,
+    joinedAt: Date.now(),
+  };
+
+  room.players.push(player);
+  room.tokenToPlayerId[params.playerToken] = playerId;
+  room.lastActivityAt = Date.now();
+
+  if (room.xidach.phase === 'betting' && playerId !== room.dealerId) {
+    room.xidach.hands[playerId] = {
+      bet: room.xidach.defaultBet,
+      cards: [],
+      status: 'betting',
+      revealedToAll: false,
+    };
+  }
+  if (room.baicao.phase === 'betting') {
+    if (room.baicao.mode === 'pot' || playerId !== room.dealerId) {
+      room.baicao.hands[playerId] = {
+        bet: room.baicao.ante,
+        cards: [],
+        peeledCount: 0,
+        ready: false,
+      };
+    }
+  }
+
+  return playerId;
+}
+
+export function resolvePlayerId(room: StoredRoom, playerToken: string | null): string | null {
+  if (!playerToken) return null;
+  return room.tokenToPlayerId[playerToken] ?? null;
+}
+
+function findPlayer(room: StoredRoom, id: string): Player | undefined {
+  return room.players.find((p) => p.id === id);
+}
+
+function assertHost(room: StoredRoom, playerId: string) {
+  if (room.hostId !== playerId) {
+    throw new Error('Chỉ Chủ Phòng mới thực hiện được thao tác này.');
+  }
+}
+
+function assertDealerOrHost(room: StoredRoom, playerId: string) {
+  if (room.dealerId !== playerId && room.hostId !== playerId) {
+    throw new Error('Chỉ Nhà Cái hoặc Chủ Phòng mới điều khiển được thao tác này.');
+  }
+}
+
+function applyDeltas(
+  room: StoredRoom,
+  game: Exclude<GameType, 'lobby'>,
+  roundNumber: number,
+  summary: string,
+  deltas: Record<string, number>
+): RoundRecord | undefined {
+  const entries = Object.entries(deltas).filter(([, v]) => v !== 0);
+  if (entries.length === 0) return undefined;
+
+  const sum = entries.reduce((acc, [, v]) => acc + v, 0);
+  if (sum !== 0) {
+    deltas[room.dealerId] = (deltas[room.dealerId] ?? 0) - sum;
+  }
+
+  for (const [pid, delta] of Object.entries(deltas)) {
+    const p = findPlayer(room, pid);
+    if (p) p.balance += delta;
+  }
+
+  const record: RoundRecord = {
+    id: crypto.randomUUID(),
+    roundNumber,
+    game,
+    timestamp: Date.now(),
+    summary,
+    deltas: { ...deltas },
+  };
+  room.history.unshift(record);
+  if (room.history.length > 100) room.history.length = 100;
+  return record;
+}
+
+function populateBotBetsForCurrentGame(room: StoredRoom) {
+  const bots = room.players.filter((p) => p.isBot);
+  if (bots.length === 0) return;
+
+  if (room.activeGame === 'baucua' && room.baucua.phase === 'betting') {
+    const chipChoices = [5, 10, 20];
+    for (const bot of bots) {
+      if (bot.id === room.dealerId) continue;
+      if (room.baucua.bets[bot.id] && Object.keys(room.baucua.bets[bot.id]).length > 0) continue;
+      const pick1 = BAU_CUA_IDS[crypto.randomInt(BAU_CUA_IDS.length)];
+      const pick2 = BAU_CUA_IDS[crypto.randomInt(BAU_CUA_IDS.length)];
+      const amt1 = chipChoices[crypto.randomInt(chipChoices.length)];
+      room.baucua.bets[bot.id] = { [pick1]: amt1 };
+      if (pick2 !== pick1 && crypto.randomInt(2) === 1) {
+        room.baucua.bets[bot.id][pick2] = chipChoices[crypto.randomInt(2)];
+      }
+    }
+  }
+
+  if (room.activeGame === 'loto' && room.loto.phase === 'buying') {
+    for (const bot of bots) {
+      if (!room.loto.tickets[bot.id] || room.loto.tickets[bot.id].length === 0) {
+        const color = LOTO_COLORS[crypto.randomInt(LOTO_COLORS.length)];
+        room.loto.tickets[bot.id] = [generateLotoTicket(crypto.randomUUID(), color)];
+      }
+    }
+  }
+
+  if (room.activeGame === 'xidach' && room.xidach.phase === 'betting') {
+    for (const bot of bots) {
+      if (bot.id === room.dealerId) continue;
+      if (!room.xidach.hands[bot.id]) {
+        room.xidach.hands[bot.id] = {
+          bet: room.xidach.defaultBet,
+          cards: [],
+          status: 'betting',
+          revealedToAll: false,
+        };
+      }
+    }
+  }
+
+  if (room.activeGame === 'baicao' && room.baicao.phase === 'betting') {
+    for (const bot of bots) {
+      if (room.baicao.mode === 'dealer' && bot.id === room.dealerId) continue;
+      if (!room.baicao.hands[bot.id]) {
+        room.baicao.hands[bot.id] = {
+          bet: room.baicao.ante,
+          cards: [],
+          peeledCount: 0,
+          ready: false,
+        };
+      }
+    }
+  }
+}
+
+function prepareXiDachBetting(room: StoredRoom) {
+  room.xidach.phase = 'betting';
+  room.xidach.dealerCards = [];
+  room.xidach.dealerRevealed = false;
+  room.xidach.deck = [];
+
+  const prevBets: Record<string, number> = {};
+  for (const [pid, hand] of Object.entries(room.xidach.hands)) {
+    prevBets[pid] = hand.bet;
+  }
+
+  room.xidach.hands = {};
+  for (const player of room.players) {
+    if (player.id === room.dealerId) continue;
+    room.xidach.hands[player.id] = {
+      bet: prevBets[player.id] ?? room.xidach.defaultBet,
+      cards: [],
+      status: 'betting',
+      revealedToAll: false,
+    };
+  }
+}
+
+function prepareBaiCaoBetting(room: StoredRoom) {
+  room.baicao.phase = 'betting';
+  const prevBets: Record<string, number> = {};
+  for (const [pid, h] of Object.entries(room.baicao.hands)) {
+    prevBets[pid] = h.bet;
+  }
+  room.baicao.hands = {};
+  for (const p of room.players) {
+    if (room.baicao.mode === 'dealer' && p.id === room.dealerId) continue;
+    room.baicao.hands[p.id] = {
+      bet:
+        room.baicao.mode === 'pot'
+          ? room.baicao.ante
+          : prevBets[p.id] ?? room.baicao.ante,
+      cards: [],
+      peeledCount: 0,
+      ready: false,
+    };
+  }
+}
+
+function finalizeXiDachRound(room: StoredRoom): RoundRecord | undefined {
+  room.xidach.phase = 'settled';
+  room.xidach.dealerRevealed = true;
+  const dealerEval = evaluateXiDachHand(room.xidach.dealerCards, true);
+
+  const deltas: Record<string, number> = {};
+  let dealerNet = 0;
+
+  for (const [pid, hand] of Object.entries(room.xidach.hands)) {
+    hand.revealedToAll = true;
+    if (hand.status !== 'checked') {
+      const playerEval = evaluateXiDachHand(hand.cards, false);
+      const cmp = compareXiDachHands(playerEval, dealerEval, hand.bet);
+      hand.outcome = cmp.outcome;
+      hand.payout = cmp.playerDelta;
+      hand.reason = cmp.reason;
+      hand.status = 'checked';
+    }
+    const delta = hand.payout ?? 0;
+    if (delta !== 0) {
+      deltas[pid] = (deltas[pid] ?? 0) + delta;
+      dealerNet -= delta;
+    }
+  }
+
+  if (dealerNet !== 0) {
+    deltas[room.dealerId] = (deltas[room.dealerId] ?? 0) + dealerNet;
+  }
+
+  const dealerName = findPlayer(room, room.dealerId)?.name ?? 'Nhà Cái';
+  return applyDeltas(
+    room,
+    'xidach',
+    room.xidach.roundNumber,
+    `Xì Dách #${room.xidach.roundNumber}: Cái ${dealerName} (${dealerEval.label})`,
+    deltas
+  );
+}
+
+function finalizeBaiCaoRound(room: StoredRoom): RoundRecord | undefined {
+  room.baicao.phase = 'revealed';
+
+  const evaluated: Record<
+    string,
+    { bet: number; evalInfo: ReturnType<typeof evaluateBaiCaoHand> }
+  > = {};
+  for (const [pid, hand] of Object.entries(room.baicao.hands)) {
+    hand.peeledCount = 3;
+    hand.ready = true;
+    evaluated[pid] = {
+      bet: hand.bet,
+      evalInfo: evaluateBaiCaoHand(hand.cards),
+    };
+  }
+
+  let deltas: Record<string, number> = {};
+  let summary = '';
+
+  if (room.baicao.mode === 'dealer') {
+    const res = settleBaiCaoDealerMode(room.dealerId, evaluated);
+    deltas = res.deltas;
+    for (const [pid, out] of Object.entries(res.outcomes)) {
+      if (room.baicao.hands[pid]) {
+        room.baicao.hands[pid].outcome = out.outcome;
+        room.baicao.hands[pid].payout = out.payout;
+      }
+    }
+    const dealerEval = evaluated[room.dealerId]?.evalInfo;
+    const dealerName = findPlayer(room, room.dealerId)?.name ?? 'Nhà Cái';
+    summary = `Bài Cào Cái #${room.baicao.roundNumber}: Cái ${dealerName} (${dealerEval?.label ?? ''})`;
+  } else {
+    const res = settleBaiCaoPotMode(evaluated);
+    deltas = res.deltas;
+    for (const [pid, out] of Object.entries(res.outcomes)) {
+      if (room.baicao.hands[pid]) {
+        room.baicao.hands[pid].outcome = out.outcome;
+        room.baicao.hands[pid].payout = out.payout;
+      }
+    }
+    const winnerNames = res.winnerIds
+      .map((id) => findPlayer(room, id)?.name ?? 'Người chơi')
+      .join(', ');
+    const topEval = res.winnerIds[0] ? evaluated[res.winnerIds[0]]?.evalInfo.label : '';
+    summary = `Bài Cào Rùa #${room.baicao.roundNumber}: ${winnerNames} thắng (${topEval})`;
+  }
+
+  return applyDeltas(room, 'baicao', room.baicao.roundNumber, summary, deltas);
+}
+
+function claimLotoKinhInternal(room: StoredRoom, playerId: string): RoundRecord | undefined {
+  const player = findPlayer(room, playerId);
+  if (!player) throw new Error('Không tìm thấy người chơi.');
+
+  const tickets = room.loto.tickets[playerId] ?? [];
+  for (const ticket of tickets) {
+    const win = verifyLotoKinh(ticket, room.loto.drawnNumbers);
+    if (win) {
+      room.loto.autoCallSec = null;
+      room.loto.pendingBotKinhId = null;
+
+      let totalPot = 0;
+      const deltas: Record<string, number> = {};
+      for (const [pid, tList] of Object.entries(room.loto.tickets)) {
+        if (tList.length === 0) continue;
+        const cost = tList.length * room.loto.ticketPrice;
+        totalPot += cost;
+        deltas[pid] = (deltas[pid] ?? 0) - cost;
+      }
+      deltas[playerId] = (deltas[playerId] ?? 0) + totalPot;
+
+      room.loto.phase = 'won';
+      room.loto.winners = [
+        {
+          playerId,
+          playerName: player.name,
+          ticketId: ticket.id,
+          rowIndex: win.rowIndex,
+          rowNumbers: win.rowNumbers,
+          payout: totalPot,
+        },
+      ];
+
+      return applyDeltas(
+        room,
+        'loto',
+        room.loto.roundNumber,
+        `Lô Tô #${room.loto.roundNumber}: ${player.name} KINH! (Hàng ${win.rowNumbers.join('-')})`,
+        deltas
+      );
+    }
+  }
+
+  room.loto.lastFalseKinh = { playerName: player.name, at: Date.now() };
+  throw new Error('Kinh hụt rồi! Chưa có hàng ngang nào đủ 5 số đã quay.');
+}
+
+function checkXiDachAdvanceToDealer(room: StoredRoom) {
+  if (room.xidach.phase !== 'players_turn') return;
+  const stillPlaying = Object.values(room.xidach.hands).some(
+    (h) => h.status === 'playing'
+  );
+  if (!stillPlaying) {
+    room.xidach.phase = 'dealer_turn';
+  }
+}
+
+function playXiDachBotsSynchronously(room: StoredRoom) {
+  if (room.xidach.phase !== 'players_turn') return;
+  for (const [pid, hand] of Object.entries(room.xidach.hands)) {
+    const p = findPlayer(room, pid);
+    if (!p?.isBot || hand.status !== 'playing') continue;
+    while (hand.cards.length < 5) {
+      const ev = evaluateXiDachHand(hand.cards, false);
+      if (ev.score >= 17) break;
+      const card = room.xidach.deck.pop();
+      if (!card) break;
+      hand.cards.push(card);
+    }
+    const finalEv = evaluateXiDachHand(hand.cards, false);
+    if (finalEv.category === 'ngu_linh') {
+      hand.status = 'ngu_linh';
+      hand.revealedToAll = true;
+    } else if (finalEv.category === 'quac' || finalEv.category === 'quac_nang') {
+      hand.status = 'busted';
+    } else {
+      hand.status = 'stood';
+    }
+  }
+  checkXiDachAdvanceToDealer(room);
+}
+
+/**
+ * Unified serverless-safe action dispatcher.
+ * Mutates `room` in-place and returns optional `newRound` record for Postgres `round_history`.
+ */
+export function applyRoomAction(
+  room: StoredRoom,
+  playerId: string,
+  action: string,
+  payload: Record<string, unknown> = {}
+): { newRound?: RoundRecord } {
+  room.lastActivityAt = Date.now();
+
+  switch (action) {
+    /* ---- PROFILE / ROOM / LEDGER ---- */
+    case 'update_profile': {
+      const player = findPlayer(room, playerId);
+      if (!player) throw new Error('Không tìm thấy người chơi.');
+      const name = typeof payload.name === 'string' ? payload.name.trim() : '';
+      if (name) player.name = name.slice(0, 24);
+      if (typeof payload.avatarId === 'string' && payload.avatarId) {
+        player.avatarId = payload.avatarId;
+      }
+      if (payload.bankInfo === null) {
+        player.bankInfo = undefined;
+      } else if (payload.bankInfo && typeof payload.bankInfo === 'object') {
+        const bi = payload.bankInfo as Partial<BankInfo>;
+        if (bi.bankCode && bi.accountNumber) {
+          player.bankInfo = {
+            bankCode: String(bi.bankCode).trim(),
+            accountNumber: String(bi.accountNumber).trim(),
+            accountName: String(bi.accountName || player.name).trim().toUpperCase(),
+          };
+        }
+      }
+      return {};
+    }
+
+    case 'set_point_value': {
+      assertHost(room, playerId);
+      const val = Number(payload.pointValueVnd);
+      room.pointValueVnd = Math.max(100, Math.min(10_000_000, Math.round(val || 1000)));
+      return {};
+    }
+
+    case 'set_dealer': {
+      assertHost(room, playerId);
+      const targetId = String(payload.targetDealerId || '');
+      if (!findPlayer(room, targetId)) {
+        throw new Error('Người chơi được chọn làm cái không tồn tại.');
+      }
+      room.dealerId = targetId;
+      if (room.baucua.phase === 'betting') delete room.baucua.bets[targetId];
+      if (room.xidach.phase === 'betting') prepareXiDachBetting(room);
+      if (room.baicao.phase === 'betting') prepareBaiCaoBetting(room);
+      return {};
+    }
+
+    case 'add_bot': {
+      assertHost(room, playerId);
+      const currentBots = room.players.filter((p) => p.isBot);
+      if (currentBots.length >= 6) {
+        throw new Error('Tối đa 6 Bot chơi thử trong một phòng.');
+      }
+      const usedNames = new Set(room.players.map((p) => p.name));
+      const profile =
+        BOT_PROFILES.find((bp) => !usedNames.has(bp.name)) ?? {
+          name: `Bot Xuân ${currentBots.length + 1}`,
+          avatarId: BAU_CUA_IDS[currentBots.length % BAU_CUA_IDS.length],
+        };
+      const botId = `bot-${crypto.randomUUID().slice(0, 8)}`;
+      room.players.push({
+        id: botId,
+        name: profile.name,
+        avatarId: profile.avatarId,
+        balance: 0,
+        connected: true,
+        isBot: true,
+        joinedAt: Date.now(),
+      });
+      populateBotBetsForCurrentGame(room);
+      return {};
+    }
+
+    case 'remove_bot': {
+      assertHost(room, playerId);
+      const botId = String(payload.botId || '');
+      const idx = room.players.findIndex((p) => p.id === botId && p.isBot);
+      if (idx < 0) throw new Error('Chỉ có thể xoá Bot chơi thử.');
+      const target = room.players[idx];
+      if (target.balance !== 0) {
+        const host = findPlayer(room, room.hostId);
+        if (host) host.balance += target.balance;
+      }
+      room.players.splice(idx, 1);
+      delete room.baucua.bets[botId];
+      delete room.loto.tickets[botId];
+      delete room.xidach.hands[botId];
+      delete room.baicao.hands[botId];
+      if (room.dealerId === botId) room.dealerId = room.hostId;
+      return {};
+    }
+
+    case 'reset_scores': {
+      assertHost(room, playerId);
+      for (const p of room.players) p.balance = 0;
+      room.history = [];
+      return {};
+    }
+
+    case 'manual_transfer': {
+      assertHost(room, playerId);
+      const fromId = String(payload.fromId || '');
+      const toId = String(payload.toId || '');
+      const pts = Math.round(Number(payload.points) || 0);
+      const note = typeof payload.note === 'string' ? payload.note.trim() : '';
+      if (fromId === toId || pts <= 0) throw new Error('Thông tin ghi sổ không hợp lệ.');
+      const fromP = findPlayer(room, fromId);
+      const toP = findPlayer(room, toId);
+      if (!fromP || !toP) throw new Error('Không tìm thấy người chơi.');
+      const activeGame = room.activeGame === 'lobby' ? 'baucua' : room.activeGame;
+      const newRound = applyDeltas(
+        room,
+        activeGame,
+        room.history.length + 1,
+        note || `Điều chỉnh sổ: ${fromP.name} → ${toP.name} (${pts}đ)`,
+        { [fromId]: -pts, [toId]: pts }
+      );
+      return { newRound };
+    }
+
+    case 'select_game': {
+      assertHost(room, playerId);
+      const game = String(payload.game || 'lobby') as GameType;
+      if (!['lobby', 'baucua', 'loto', 'xidach', 'baicao'].includes(game)) {
+        throw new Error('Trò chơi không hợp lệ.');
+      }
+      room.loto.autoCallSec = null;
+      room.activeGame = game;
+      if (game === 'baucua' && room.baucua.phase === 'betting') {
+        populateBotBetsForCurrentGame(room);
+      } else if (game === 'loto' && room.loto.phase === 'buying') {
+        populateBotBetsForCurrentGame(room);
+      } else if (game === 'xidach' && room.xidach.phase === 'betting') {
+        prepareXiDachBetting(room);
+        populateBotBetsForCurrentGame(room);
+      } else if (game === 'baicao' && room.baicao.phase === 'betting') {
+        prepareBaiCaoBetting(room);
+        populateBotBetsForCurrentGame(room);
+      }
+      return {};
+    }
+
+    /* ---- BẦU CUA ---- */
+    case 'baucua_bet': {
+      if (room.baucua.phase !== 'betting') {
+        throw new Error('Đã khoá sổ đặt cược, chờ ván sau nhé!');
+      }
+      if (playerId === room.dealerId) {
+        throw new Error('Nhà Cái cân cả bàn — không cần tự đặt cửa.');
+      }
+      const mascot = String(payload.mascot || '') as BauCuaMascot;
+      const amount = Math.round(Number(payload.amount) || 0);
+      if (!BAU_CUA_IDS.includes(mascot)) throw new Error('Linh vật không hợp lệ.');
+      if (amount <= 0 || amount > 100_000) return {};
+      const cur = room.baucua.bets[playerId] ?? {};
+      cur[mascot] = (cur[mascot] ?? 0) + amount;
+      room.baucua.bets[playerId] = cur;
+      return {};
+    }
+
+    case 'baucua_clear': {
+      if (room.baucua.phase !== 'betting') return {};
+      delete room.baucua.bets[playerId];
+      return {};
+    }
+
+    case 'baucua_repeat': {
+      if (room.baucua.phase !== 'betting' || playerId === room.dealerId) return {};
+      const prev = room.baucua.lastRoundBets[playerId];
+      if (!prev) return {};
+      room.baucua.bets[playerId] = { ...prev };
+      return {};
+    }
+
+    case 'baucua_shake': {
+      assertDealerOrHost(room, playerId);
+      if (room.baucua.phase !== 'betting') return {};
+      room.baucua.phase = 'shaking';
+      room.baucua.shakeUntil = Date.now() + 1350;
+      room.baucua.dice = rollBauCuaDice();
+      room.baucua.lastPayouts = {};
+      return {};
+    }
+
+    case 'baucua_reveal': {
+      assertDealerOrHost(room, playerId);
+      if (room.baucua.phase !== 'shaking' && room.baucua.phase !== 'peeking') return {};
+      const dice = room.baucua.dice ?? rollBauCuaDice();
+      room.baucua.dice = dice;
+      room.baucua.phase = 'revealed';
+      room.baucua.shakeUntil = null;
+
+      const deltas = calculateBauCuaPayouts(room.dealerId, room.baucua.bets, dice);
+      room.baucua.lastPayouts = deltas;
+
+      room.baucua.lastRoundBets = {};
+      for (const [pid, b] of Object.entries(room.baucua.bets)) {
+        room.baucua.lastRoundBets[pid] = { ...b };
+      }
+
+      room.baucua.history.unshift({ round: room.baucua.roundNumber, dice });
+      if (room.baucua.history.length > 20) room.baucua.history.length = 20;
+
+      const diceNames = dice
+        .map((d) => BAU_CUA_MASCOTS.find((m) => m.id === d)?.name ?? d)
+        .join(' · ');
+
+      const newRound = applyDeltas(
+        room,
+        'baucua',
+        room.baucua.roundNumber,
+        `Bầu Cua #${room.baucua.roundNumber}: ${diceNames}`,
+        deltas
+      );
+      return { newRound };
+    }
+
+    case 'baucua_new_round': {
+      assertDealerOrHost(room, playerId);
+      room.baucua.phase = 'betting';
+      room.baucua.shakeUntil = null;
+      room.baucua.roundNumber += 1;
+      room.baucua.bets = {};
+      room.baucua.dice = null;
+      room.baucua.lastPayouts = {};
+      populateBotBetsForCurrentGame(room);
+      return {};
+    }
+
+    /* ---- LÔ TÔ ---- */
+    case 'loto_set_price': {
+      assertHost(room, playerId);
+      if (room.loto.phase !== 'buying') throw new Error('Chỉ đổi giá vé trước khi quay số.');
+      const price = Math.round(Number(payload.price) || 10);
+      room.loto.ticketPrice = Math.max(1, Math.min(10_000, price));
+      return {};
+    }
+
+    case 'loto_buy_ticket': {
+      if (room.loto.phase !== 'buying') throw new Error('Đã đóng quầy bán vé cho ván này.');
+      const list = room.loto.tickets[playerId] ?? [];
+      if (list.length >= 4) throw new Error('Mỗi người mua tối đa 4 tờ vé đầy đủ một ván.');
+      // Every even ticket (#2, #4) automatically complements the previous sheet (#1, #3)
+      // forming an authentic Vietnamese twin pair covering ALL 90 numbers (1..90)!
+      const pairBase = list.length % 2 === 1 ? list[list.length - 1] : undefined;
+      const color = pairBase
+        ? pairBase.sheetColor
+        : LOTO_COLORS[Math.floor(list.length / 2) % LOTO_COLORS.length];
+      list.push(generateLotoTicket(crypto.randomUUID(), color, pairBase));
+      room.loto.tickets[playerId] = list;
+      return {};
+    }
+
+    case 'loto_remove_ticket': {
+      if (room.loto.phase !== 'buying') return {};
+      const ticketId = String(payload.ticketId || '');
+      const list = room.loto.tickets[playerId] ?? [];
+      room.loto.tickets[playerId] = list.filter((t) => t.id !== ticketId);
+      return {};
+    }
+
+    case 'loto_reroll_ticket': {
+      if (room.loto.phase !== 'buying') return {};
+      const ticketId = String(payload.ticketId || '');
+      const list = room.loto.tickets[playerId] ?? [];
+      const idx = list.findIndex((t) => t.id === ticketId);
+      if (idx >= 0) {
+        const pairBase =
+          idx % 2 === 1 && list[idx - 1] ? list[idx - 1] : undefined;
+        list[idx] = generateLotoTicket(ticketId, list[idx].sheetColor, pairBase);
+        // If user rerolled sheet #1 of a twin pair, also update sheet #2 so the 90-number pair stays intact!
+        if (idx % 2 === 0 && list[idx + 1]?.isTwinComplement) {
+          list[idx + 1] = generateLotoTicket(
+            list[idx + 1].id,
+            list[idx].sheetColor,
+            list[idx]
+          );
+        }
+      }
+      return {};
+    }
+
+    case 'loto_start': {
+      assertDealerOrHost(room, playerId);
+      if (room.loto.phase !== 'buying') return {};
+      const totalTickets = Object.values(room.loto.tickets).reduce(
+        (sum, arr) => sum + arr.length,
+        0
+      );
+      if (totalTickets === 0) {
+        throw new Error('Cần ít nhất 1 tờ vé được mua trước khi quay số!');
+      }
+      room.loto.phase = 'playing';
+      room.loto.drawnNumbers = [];
+      room.loto.remainingPool = Array.from({ length: 90 }, (_, i) => i + 1);
+      room.loto.currentNumber = null;
+      room.loto.currentChant = 'Lồng quay đã sẵn sàng — Chúc cả nhà may mắn!';
+      room.loto.winners = [];
+      room.loto.lastFalseKinh = null;
+      room.loto.pendingBotKinhId = null;
+      return {};
+    }
+
+    case 'loto_draw': {
+      assertDealerOrHost(room, playerId);
+      if (room.loto.phase !== 'playing') return {};
+
+      // If a bot already completed a row on the PREVIOUS draw and no human beat it, bot claims Kinh now!
+      if (room.loto.pendingBotKinhId) {
+        const botId = room.loto.pendingBotKinhId;
+        room.loto.pendingBotKinhId = null;
+        try {
+          const newRound = claimLotoKinhInternal(room, botId);
+          return { newRound };
+        } catch {
+          // continue drawing
+        }
+      }
+
+      if (room.loto.remainingPool.length === 0) {
+        room.loto.autoCallSec = null;
+        return {};
+      }
+
+      const pickIdx = crypto.randomInt(room.loto.remainingPool.length);
+      const num = room.loto.remainingPool.splice(pickIdx, 1)[0];
+      room.loto.drawnNumbers.push(num);
+      room.loto.currentNumber = num;
+      room.loto.currentChant = getLotoChant(num);
+
+      // Bots auto-mark; defer bot Kinh to next draw so humans always get a fair chance first!
+      for (const p of room.players) {
+        if (!p.isBot) continue;
+        const tickets = room.loto.tickets[p.id] ?? [];
+        for (const t of tickets) {
+          if (t.grid.some((r) => r.includes(num)) && !t.marked.includes(num)) {
+            t.marked.push(num);
+          }
+          if (!room.loto.pendingBotKinhId && verifyLotoKinh(t, room.loto.drawnNumbers)) {
+            room.loto.pendingBotKinhId = p.id;
+          }
+        }
+      }
+      return {};
+    }
+
+    case 'loto_auto_call': {
+      assertDealerOrHost(room, playerId);
+      const sec = payload.intervalSec === null ? null : Number(payload.intervalSec);
+      room.loto.autoCallSec =
+        sec && sec >= 3 && room.loto.phase === 'playing' ? Math.round(sec) : null;
+      return {};
+    }
+
+    case 'loto_toggle_mark': {
+      const ticketId = String(payload.ticketId || '');
+      const num = Number(payload.num);
+      const tickets = room.loto.tickets[playerId] ?? [];
+      const ticket = tickets.find((t) => t.id === ticketId);
+      if (!ticket || !Number.isFinite(num)) return {};
+      const idx = ticket.marked.indexOf(num);
+      if (idx >= 0) ticket.marked.splice(idx, 1);
+      else ticket.marked.push(num);
+      return {};
+    }
+
+    case 'loto_claim_kinh': {
+      if (room.loto.phase !== 'playing') return {};
+      const newRound = claimLotoKinhInternal(room, playerId);
+      return { newRound };
+    }
+
+    case 'loto_new_round': {
+      assertDealerOrHost(room, playerId);
+      room.loto.phase = 'buying';
+      room.loto.roundNumber += 1;
+      room.loto.tickets = {};
+      room.loto.drawnNumbers = [];
+      room.loto.remainingPool = Array.from({ length: 90 }, (_, i) => i + 1);
+      room.loto.currentNumber = null;
+      room.loto.currentChant = null;
+      room.loto.winners = [];
+      room.loto.autoCallSec = null;
+      room.loto.lastFalseKinh = null;
+      room.loto.pendingBotKinhId = null;
+      populateBotBetsForCurrentGame(room);
+      return {};
+    }
+
+    /* ---- XÌ DÁCH ---- */
+    case 'xidach_set_bet': {
+      if (room.xidach.phase !== 'betting') {
+        throw new Error('Đã chia bài — không thể đổi mức cược.');
+      }
+      if (playerId === room.dealerId) return {};
+      const safeBet = Math.max(0, Math.min(100_000, Math.round(Number(payload.bet) || 0)));
+      room.xidach.hands[playerId] = {
+        bet: safeBet,
+        cards: [],
+        status: 'betting',
+        revealedToAll: false,
+      };
+      return {};
+    }
+
+    case 'xidach_deal': {
+      assertDealerOrHost(room, playerId);
+      if (room.xidach.phase !== 'betting') return {};
+
+      for (const p of room.players) {
+        if (p.id !== room.dealerId && !room.xidach.hands[p.id]) {
+          room.xidach.hands[p.id] = {
+            bet: room.xidach.defaultBet,
+            cards: [],
+            status: 'betting',
+            revealedToAll: false,
+          };
+        }
+      }
+
+      const activeIds = Object.entries(room.xidach.hands)
+        .filter(([pid, h]) => pid !== room.dealerId && findPlayer(room, pid) && h.bet > 0)
+        .map(([pid]) => pid);
+
+      if (activeIds.length === 0) {
+        throw new Error('Cần ít nhất 1 nhà con đặt cược để chia bài!');
+      }
+
+      const deckCount = activeIds.length > 6 ? 2 : 1;
+      room.xidach.deck = createShuffledDeck(deckCount);
+      room.xidach.dealerCards = [room.xidach.deck.pop()!, room.xidach.deck.pop()!];
+      room.xidach.dealerRevealed = false;
+
+      for (const pid of activeIds) {
+        const cards = [room.xidach.deck.pop()!, room.xidach.deck.pop()!];
+        const evalInfo = evaluateXiDachHand(cards, false);
+        const isInstant = evalInfo.category === 'xi_bang' || evalInfo.category === 'xi_dach';
+        room.xidach.hands[pid] = {
+          bet: room.xidach.hands[pid].bet,
+          cards,
+          status: isInstant ? 'instant' : 'playing',
+          revealedToAll: isInstant,
+        };
+      }
+
+      for (const pid of Object.keys(room.xidach.hands)) {
+        if (!activeIds.includes(pid)) delete room.xidach.hands[pid];
+      }
+
+      const dealerEval = evaluateXiDachHand(room.xidach.dealerCards, true);
+      if (dealerEval.category === 'xi_bang' || dealerEval.category === 'xi_dach') {
+        const newRound = finalizeXiDachRound(room);
+        return { newRound };
+      }
+
+      room.xidach.phase = 'players_turn';
+      playXiDachBotsSynchronously(room);
+      checkXiDachAdvanceToDealer(room);
+      return {};
+    }
+
+    case 'xidach_hit': {
+      if (room.xidach.phase !== 'players_turn') return {};
+      const hand = room.xidach.hands[playerId];
+      if (!hand || hand.status !== 'playing' || hand.cards.length >= 5) return {};
+      const card = room.xidach.deck.pop();
+      if (!card) return {};
+      hand.cards.push(card);
+
+      const ev = evaluateXiDachHand(hand.cards, false);
+      if (ev.category === 'ngu_linh') {
+        hand.status = 'ngu_linh';
+        hand.revealedToAll = true;
+      } else if (ev.category === 'quac' || ev.category === 'quac_nang') {
+        hand.status = 'busted';
+      }
+      checkXiDachAdvanceToDealer(room);
+      return {};
+    }
+
+    case 'xidach_stand': {
+      if (room.xidach.phase !== 'players_turn') return {};
+      const hand = room.xidach.hands[playerId];
+      if (!hand || hand.status !== 'playing') return {};
+      hand.status = 'stood';
+      checkXiDachAdvanceToDealer(room);
+      return {};
+    }
+
+    case 'xidach_force_dealer': {
+      assertDealerOrHost(room, playerId);
+      if (room.xidach.phase !== 'players_turn') return {};
+      for (const hand of Object.values(room.xidach.hands)) {
+        if (hand.status === 'playing') hand.status = 'stood';
+      }
+      room.xidach.phase = 'dealer_turn';
+      return {};
+    }
+
+    case 'xidach_dealer_hit': {
+      assertDealerOrHost(room, playerId);
+      if (room.xidach.phase !== 'dealer_turn' || room.xidach.dealerCards.length >= 5) return {};
+      const curEval = evaluateXiDachHand(room.xidach.dealerCards, true);
+      if (curEval.category === 'quac' || curEval.category === 'quac_nang') {
+        throw new Error('Nhà Cái đã quắc, hãy bấm Khui Cả Bàn để tính điểm!');
+      }
+      const card = room.xidach.deck.pop();
+      if (!card) return {};
+      room.xidach.dealerCards.push(card);
+      const nextEval = evaluateXiDachHand(room.xidach.dealerCards, true);
+      if (
+        nextEval.category === 'ngu_linh' ||
+        nextEval.category === 'quac' ||
+        nextEval.category === 'quac_nang'
+      ) {
+        const newRound = finalizeXiDachRound(room);
+        return { newRound };
+      }
+      return {};
+    }
+
+    case 'xidach_dealer_check': {
+      assertDealerOrHost(room, playerId);
+      if (room.xidach.phase !== 'dealer_turn') return {};
+      const dealerEval = evaluateXiDachHand(room.xidach.dealerCards, true);
+      if (dealerEval.score < 15) {
+        throw new Error('Nhà Cái cần đủ 15 điểm trở lên mới được xét bài nhà con!');
+      }
+      const targetId = String(payload.targetPlayerId || '');
+      const hand = room.xidach.hands[targetId];
+      if (!hand || hand.status === 'checked') return {};
+
+      const playerEval = evaluateXiDachHand(hand.cards, false);
+      const cmp = compareXiDachHands(playerEval, dealerEval, hand.bet);
+      hand.status = 'checked';
+      hand.revealedToAll = true;
+      hand.outcome = cmp.outcome;
+      hand.payout = cmp.playerDelta;
+      hand.reason = cmp.reason;
+
+      const remaining = Object.values(room.xidach.hands).some((h) => h.status !== 'checked');
+      if (!remaining) {
+        const newRound = finalizeXiDachRound(room);
+        return { newRound };
+      }
+      return {};
+    }
+
+    case 'xidach_dealer_settle': {
+      assertDealerOrHost(room, playerId);
+      if (room.xidach.phase !== 'dealer_turn') return {};
+      const newRound = finalizeXiDachRound(room);
+      return { newRound };
+    }
+
+    case 'xidach_new_round': {
+      assertDealerOrHost(room, playerId);
+      room.xidach.roundNumber += 1;
+      prepareXiDachBetting(room);
+      populateBotBetsForCurrentGame(room);
+      return {};
+    }
+
+    /* ---- BÀI CÀO 3 CÂY ---- */
+    case 'baicao_config': {
+      assertHost(room, playerId);
+      if (room.baicao.phase !== 'betting') {
+        throw new Error('Chỉ đổi chế độ chơi trước khi chia bài.');
+      }
+      if (payload.mode === 'dealer' || payload.mode === 'pot') {
+        room.baicao.mode = payload.mode;
+      }
+      const ante = Number(payload.ante);
+      if (Number.isFinite(ante) && ante >= 1) {
+        room.baicao.ante = Math.min(100_000, Math.round(ante));
+      }
+      prepareBaiCaoBetting(room);
+      populateBotBetsForCurrentGame(room);
+      return {};
+    }
+
+    case 'baicao_set_bet': {
+      if (room.baicao.phase !== 'betting') return {};
+      if (room.baicao.mode === 'dealer' && playerId === room.dealerId) return {};
+      const raw = Math.round(Number(payload.bet) || 0);
+      const safeBet =
+        room.baicao.mode === 'pot'
+          ? raw > 0
+            ? room.baicao.ante
+            : 0
+          : Math.max(0, Math.min(100_000, raw));
+      room.baicao.hands[playerId] = {
+        bet: safeBet,
+        cards: [],
+        peeledCount: 0,
+        ready: false,
+      };
+      return {};
+    }
+
+    case 'baicao_deal': {
+      assertDealerOrHost(room, playerId);
+      if (room.baicao.phase !== 'betting') return {};
+
+      const participantIds: string[] = [];
+      for (const p of room.players) {
+        if (room.baicao.mode === 'dealer' && p.id === room.dealerId) {
+          participantIds.push(p.id);
+          continue;
+        }
+        const existing = room.baicao.hands[p.id];
+        const bet = existing ? existing.bet : room.baicao.ante;
+        if (bet > 0) {
+          participantIds.push(p.id);
+          room.baicao.hands[p.id] = {
+            bet: room.baicao.mode === 'pot' ? room.baicao.ante : bet,
+            cards: [],
+            peeledCount: 0,
+            ready: false,
+          };
+        }
+      }
+
+      if (participantIds.length < 2) {
+        throw new Error('Cần ít nhất 2 người tham gia đặt cược để chia bài Cào!');
+      }
+
+      const deck = createShuffledDeck(participantIds.length > 15 ? 2 : 1);
+      const nextHands: Record<string, StoredBaiCaoHand> = {};
+
+      for (const pid of participantIds) {
+        const isBot = Boolean(findPlayer(room, pid)?.isBot);
+        const bet =
+          room.baicao.mode === 'dealer' && pid === room.dealerId
+            ? 0
+            : room.baicao.mode === 'pot'
+              ? room.baicao.ante
+              : room.baicao.hands[pid]?.bet ?? room.baicao.ante;
+        nextHands[pid] = {
+          bet,
+          cards: [deck.pop()!, deck.pop()!, deck.pop()!],
+          peeledCount: isBot ? 3 : 0,
+          ready: isBot,
+        };
+      }
+
+      room.baicao.hands = nextHands;
+      room.baicao.phase = 'peeling';
+      return {};
+    }
+
+    case 'baicao_peel': {
+      if (room.baicao.phase !== 'peeling') return {};
+      const hand = room.baicao.hands[playerId];
+      if (!hand) return {};
+      const count = Math.round(Number(payload.count) || 0);
+      hand.peeledCount = Math.max(hand.peeledCount, Math.min(3, count));
+      return {};
+    }
+
+    case 'baicao_ready': {
+      if (room.baicao.phase !== 'peeling') return {};
+      const hand = room.baicao.hands[playerId];
+      if (!hand) return {};
+      hand.peeledCount = 3;
+      hand.ready = true;
+      const allReady = Object.values(room.baicao.hands).every((h) => h.ready);
+      if (allReady) {
+        const newRound = finalizeBaiCaoRound(room);
+        return { newRound };
+      }
+      return {};
+    }
+
+    case 'baicao_reveal_all': {
+      assertDealerOrHost(room, playerId);
+      if (room.baicao.phase !== 'peeling') return {};
+      const newRound = finalizeBaiCaoRound(room);
+      return { newRound };
+    }
+
+    case 'baicao_new_round': {
+      assertDealerOrHost(room, playerId);
+      room.baicao.roundNumber += 1;
+      prepareBaiCaoBetting(room);
+      populateBotBetsForCurrentGame(room);
+      return {};
+    }
+
+    default:
+      throw new Error(`Thao tác không được hỗ trợ: ${action}`);
+  }
+}
+
+/**
+ * Builds recipient-sanitized RoomPublicState.
+ * Never leaks secret deck or opponents' unrevealed cards to players or TV mode.
+ */
+export function buildPublicState(
+  room: StoredRoom,
+  viewerPlayerId: string | null
+): RoomPublicState {
+  const settlements = calculateSettlements(room.players, room.pointValueVnd);
+
+  // Compute effective Bầu Cua phase (transitions shaking -> peeking automatically after shakeUntil)
+  let bcPhase = room.baucua.phase;
+  if (
+    bcPhase === 'shaking' &&
+    room.baucua.shakeUntil &&
+    Date.now() >= room.baucua.shakeUntil
+  ) {
+    bcPhase = 'peeking';
+  }
+
+  // Lô Tô derived stats
+  const drawnSet = new Set(room.loto.drawnNumbers);
+  let lotoPot = 0;
+  const waitingPlayers: RoomPublicState['loto']['waitingPlayers'] = [];
+  for (const [pid, tList] of Object.entries(room.loto.tickets)) {
+    lotoPot += tList.length * room.loto.ticketPrice;
+    if (room.loto.phase === 'playing' && tList.length > 0) {
+      const minRem = Math.min(...tList.map((t) => getTicketMinRemaining(t, drawnSet)));
+      if (minRem <= 1) {
+        waitingPlayers.push({
+          playerId: pid,
+          playerName: findPlayer(room, pid)?.name ?? 'Người chơi',
+          remaining: minRem,
+        });
+      }
+    }
+  }
+
+  // Xì Dách sanitization
+  const isViewerDealer = viewerPlayerId === room.dealerId;
+  const showDealerCards =
+    room.xidach.dealerRevealed ||
+    room.xidach.phase === 'settled' ||
+    (isViewerDealer && room.xidach.dealerCards.length > 0);
+
+  const dealerEval: XiDachEval | undefined =
+    showDealerCards && room.xidach.dealerCards.length > 0
+      ? evaluateXiDachHand(room.xidach.dealerCards, true)
+      : undefined;
+
+  const sanitizedXiDachHands: RoomPublicState['xidach']['hands'] = {};
+  for (const [pid, h] of Object.entries(room.xidach.hands)) {
+    const canSeeCards =
+      h.revealedToAll || room.xidach.phase === 'settled' || viewerPlayerId === pid;
+    sanitizedXiDachHands[pid] = {
+      bet: h.bet,
+      cards: canSeeCards ? h.cards : [],
+      hiddenCount: canSeeCards ? 0 : h.cards.length,
+      status: h.status === 'busted' && !canSeeCards ? 'stood' : h.status,
+      evalInfo:
+        canSeeCards && h.cards.length > 0
+          ? evaluateXiDachHand(h.cards, false)
+          : undefined,
+      outcome: h.outcome,
+      payout: h.payout,
+      reason: h.reason,
+      revealedToAll: h.revealedToAll,
+    };
+  }
+
+  // Bài Cào sanitization
+  let baiCaoPot = 0;
+  const sanitizedBaiCaoHands: RoomPublicState['baicao']['hands'] = {};
+  for (const [pid, h] of Object.entries(room.baicao.hands)) {
+    baiCaoPot += h.bet;
+    const isRevealed = room.baicao.phase === 'revealed';
+    const isOwner = viewerPlayerId === pid;
+    const visibleCards = isRevealed
+      ? h.cards
+      : isOwner
+        ? h.cards.slice(0, h.peeledCount)
+        : [];
+    const hiddenCount = isRevealed
+      ? 0
+      : isOwner
+        ? Math.max(0, h.cards.length - h.peeledCount)
+        : h.cards.length;
+    const canSeeEval =
+      h.cards.length === 3 && (isRevealed || (isOwner && h.peeledCount === 3));
+
+    sanitizedBaiCaoHands[pid] = {
+      bet: h.bet,
+      cards: visibleCards,
+      hiddenCount,
+      peeledCount: h.peeledCount,
+      ready: h.ready,
+      evalInfo: canSeeEval ? evaluateBaiCaoHand(h.cards) : undefined,
+      outcome: h.outcome,
+      payout: h.payout,
+    };
+  }
+
+  return {
+    code: room.code,
+    version: room.version,
+    hostId: room.hostId,
+    dealerId: room.dealerId,
+    activeGame: room.activeGame,
+    pointValueVnd: room.pointValueVnd,
+    players: room.players,
+    history: room.history,
+    settlements,
+    baucua: {
+      phase: bcPhase,
+      roundNumber: room.baucua.roundNumber,
+      shakeUntil: room.baucua.shakeUntil,
+      bets: room.baucua.bets,
+      dice: bcPhase === 'revealed' ? room.baucua.dice : null,
+      lastPayouts: room.baucua.lastPayouts,
+      history: room.baucua.history,
+    },
+    loto: {
+      phase: room.loto.phase,
+      roundNumber: room.loto.roundNumber,
+      ticketPrice: room.loto.ticketPrice,
+      pot: lotoPot,
+      tickets: room.loto.tickets,
+      drawnNumbers: room.loto.drawnNumbers,
+      currentNumber: room.loto.currentNumber,
+      currentChant: room.loto.currentChant,
+      winners: room.loto.winners,
+      waitingPlayers,
+      autoCallSec: room.loto.autoCallSec,
+      lastFalseKinh: room.loto.lastFalseKinh,
+    },
+    xidach: {
+      phase: room.xidach.phase,
+      roundNumber: room.xidach.roundNumber,
+      dealerCards: showDealerCards ? room.xidach.dealerCards : [],
+      dealerHiddenCount: showDealerCards ? 0 : room.xidach.dealerCards.length,
+      dealerRevealed: room.xidach.dealerRevealed,
+      dealerEval,
+      hands: sanitizedXiDachHands,
+      defaultBet: room.xidach.defaultBet,
+    },
+    baicao: {
+      mode: room.baicao.mode,
+      phase: room.baicao.phase,
+      roundNumber: room.baicao.roundNumber,
+      ante: room.baicao.ante,
+      pot: baiCaoPot,
+      hands: sanitizedBaiCaoHands,
+    },
+    createdAt: room.createdAt,
+  };
+}

@@ -1,0 +1,20 @@
+{
+  "engine": "vieneu-v4",
+  "voice": "tram-anh",
+  "lotoCount": 90,
+  "cues": [
+    "welcome-tet",
+    "start-loto",
+    "kinh",
+    "baucua-shake-1",
+    "baucua-shake-2",
+    "mo-bat",
+    "xidach-deal-1",
+    "xidach-deal-2",
+    "xidach-instant",
+    "xidach-ngulinh",
+    "baicao-deal-1",
+    "baicao-deal-2"
+  ],
+  "generatedAt": "2026-12-17T12:37:38.355Z"
+}
