@@ -50,6 +50,15 @@ export interface RoundRecord {
   deltas: Record<string, number>;
 }
 
+export interface RoomMessage {
+  id: string;
+  playerId: string;
+  playerName: string;
+  avatarId: string;
+  text: string;
+  timestamp: number;
+}
+
 export interface SettlementTransfer {
   fromId: string;
   fromName: string;
@@ -217,6 +226,7 @@ export interface RoomPublicState {
   /** Optional short caption/note under Host's uploaded QR */
   hostQrNote?: string | null;
   players: Player[];
+  messages: RoomMessage[];
   history: RoundRecord[];
   settlements: SettlementTransfer[];
   baucua: BauCuaState;

@@ -26,6 +26,7 @@ import type {
   LotoTicket,
   LotoTicketApprovalStatus,
   Player,
+  RoomMessage,
   RoomPublicState,
   RoundRecord,
   XiDachEval,
@@ -64,6 +65,7 @@ export interface StoredRoom {
   hostQrImage?: string | null;
   hostQrNote?: string | null;
   players: Player[];
+  messages?: RoomMessage[];
   tokenToPlayerId: Record<string, string>;
   history: RoundRecord[];
   createdAt: number;
@@ -170,6 +172,7 @@ export function createInitialRoom(params: {
     hostQrImage: null,
     hostQrNote: null,
     players: [player],
+    messages: [],
     tokenToPlayerId: { [params.playerToken]: playerId },
     history: [],
     createdAt: now,
@@ -694,6 +697,38 @@ export function applyRoomAction(
         room.hostQrNote = payload.note.trim().slice(0, 90) || null;
       } else if (payload.note === null) {
         room.hostQrNote = null;
+      }
+      return {};
+    }
+
+    case 'send_message': {
+      const player = findPlayer(room, playerId);
+      if (!player) throw new Error('Không tìm thấy người chơi.');
+      const rawText = typeof payload.text === 'string' ? payload.text : '';
+      const clean = rawText
+        .replace(/[\r\n\t]+/g, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+        .slice(0, 120);
+      if (!clean) {
+        throw new Error('Nhập nội dung bình luận trước khi gửi nhé!');
+      }
+      if (!room.messages) room.messages = [];
+      const now = Date.now();
+      const lastOwn = [...room.messages].reverse().find((m) => m.playerId === playerId);
+      if (lastOwn && now - lastOwn.timestamp < 700) {
+        throw new Error('Gửi chậm lại một chút cho cả phòng đọc kịp nha!');
+      }
+      room.messages.push({
+        id: crypto.randomUUID(),
+        playerId,
+        playerName: player.name,
+        avatarId: player.avatarId,
+        text: clean,
+        timestamp: now,
+      });
+      if (room.messages.length > 50) {
+        room.messages = room.messages.slice(-50);
       }
       return {};
     }
@@ -1635,6 +1670,7 @@ export function buildPublicState(
     hostQrImage: room.hostQrImage ?? null,
     hostQrNote: room.hostQrNote ?? null,
     players: room.players,
+    messages: room.messages ?? [],
     history: room.history,
     settlements,
     baucua: {

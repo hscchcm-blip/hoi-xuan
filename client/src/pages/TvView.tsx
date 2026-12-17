@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Crown, Trophy, Volume2, VolumeX, BellRing, Sparkles, Music } from 'lucide-react';
+import { Crown, Trophy, Volume2, VolumeX, BellRing, Sparkles, Music, MessageCircle } from 'lucide-react';
 import type { BauCuaMascot, RoomPublicState, ServerNetworkInfo } from '@shared/types';
 import { BAU_CUA_MASCOTS } from '@shared/games';
 import { formatPoints, formatVnd } from '@shared/ledger';
@@ -752,6 +752,44 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
               </div>
             )}
           </div>
+
+          {/* Live Room Comments Feed on TV */}
+          {(room.messages?.length ?? 0) > 0 && (
+            <div className="paper-card p-3.5 space-y-2 bg-[#FFFDF7]">
+              <h3 className="font-display text-base font-bold text-[#23140D] flex items-center gap-1.5">
+                <MessageCircle className="w-4 h-4 text-[#B8221A]" />
+                Bình Luận Sòng
+              </h3>
+              <div className="space-y-1.5">
+                {room.messages.slice(-3).map((m, idx, arr) => {
+                  const isNewest = idx === arr.length - 1;
+                  return (
+                    <div
+                      key={m.id}
+                      className={`flex items-start gap-2 p-2 rounded-xl border text-xs ${
+                        isNewest
+                          ? 'bg-[#FFF6DC] border-[#C68616]'
+                          : 'bg-[#FAF3E3] border-[#E5D7BC]'
+                      }`}
+                    >
+                      <PlayerAvatar
+                        avatarId={m.avatarId}
+                        name={m.playerName}
+                        size="xs"
+                        connected
+                      />
+                      <div className="min-w-0 flex-1">
+                        <span className="font-bold text-[#B8221A]">{m.playerName}: </span>
+                        <span className="font-medium text-[#23140D] break-words">
+                          {m.text}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </aside>
       </div>
     </div>

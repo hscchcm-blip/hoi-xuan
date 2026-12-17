@@ -626,3 +626,8 @@ export function playErrorThud() {
   tone(190, 0.18, 'sawtooth', 0.07, 0);
   tone(145, 0.22, 'sawtooth', 0.06, 0.09);
 }
+
+export function playChatPop() {
+  tone(640, 0.045, 'sine', 0.055, 0);
+  tone(920, 0.055, 'triangle', 0.045, 0.03);
+}

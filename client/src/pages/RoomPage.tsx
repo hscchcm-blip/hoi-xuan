@@ -11,8 +11,9 @@ import {
   Home,
   WifiOff,
   UserCog,
+  MessageCircle,
 } from 'lucide-react';
-import type { GameType, RoomPublicState } from '@shared/types';
+import type { GameType, RoomMessage, RoomPublicState } from '@shared/types';
 import { formatPoints, formatVndCompact } from '@shared/ledger';
 import {
   apiFetchRoomState,
@@ -24,6 +25,7 @@ import { subscribeToRoom } from '../lib/realtime';
 import { getSavedProfile } from '../lib/session';
 import {
   isSoundMuted,
+  playChatPop,
   setSoundMuted,
   speakAnnouncement,
   speakGameCueGroup,
@@ -31,6 +33,7 @@ import {
 import { PlayerAvatar } from '../components/PlayerAvatar';
 import { InviteModal } from '../components/InviteModal';
 import { LedgerModal } from '../components/LedgerModal';
+import { ChatDrawer } from '../components/ChatDrawer';
 import { BauCuaGame } from '../games/BauCuaGame';
 import { LotoGame } from '../games/LotoGame';
 import { XiDachGame } from '../games/XiDachGame';
@@ -90,11 +93,16 @@ export const RoomPage: React.FC<RoomPageProps> = ({
   const [joinError, setJoinError] = useState<string | null>(null);
 
   const [showInvite, setShowInvite] = useState(false);
+  const [showChat, setShowChat] = useState(false);
+  const [unreadChat, setUnreadChat] = useState(0);
+  const [liveBubble, setLiveBubble] = useState<RoomMessage | null>(null);
   const [ledgerTab, setLedgerTab] = useState<'settle' | 'history' | 'profile' | null>(null);
   const [muted, setMuted] = useState(isSoundMuted());
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
   const prevDealerRef = useRef<string | null>(null);
   const welcomeTapRef = useRef<number>(0);
+  const lastSeenMsgIdRef = useRef<string | null>(null);
+  const chatInitDoneRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (!room) return;
@@ -119,6 +127,51 @@ export const RoomPage: React.FC<RoomPageProps> = ({
     const t = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // Live comment bubble + unread badge tracking
+  useEffect(() => {
+    if (!room) return;
+    const msgs = room.messages ?? [];
+    const latest = msgs[msgs.length - 1] ?? null;
+
+    if (!chatInitDoneRef.current) {
+      chatInitDoneRef.current = true;
+      lastSeenMsgIdRef.current = latest?.id ?? null;
+      return;
+    }
+
+    if (!latest || latest.id === lastSeenMsgIdRef.current) return;
+
+    const prevIdx = lastSeenMsgIdRef.current
+      ? msgs.findIndex((m) => m.id === lastSeenMsgIdRef.current)
+      : -1;
+    const freshList = prevIdx >= 0 ? msgs.slice(prevIdx + 1) : [latest];
+    lastSeenMsgIdRef.current = latest.id;
+
+    if (showChat) {
+      setUnreadChat(0);
+      return;
+    }
+
+    const fromOthers = freshList.filter((m) => m.playerId !== myPlayerId);
+    if (fromOthers.length > 0) {
+      setUnreadChat((c) => Math.min(99, c + fromOthers.length));
+      playChatPop();
+      setLiveBubble(fromOthers[fromOthers.length - 1]);
+    }
+  }, [room?.messages, showChat, myPlayerId, room]);
+
+  useEffect(() => {
+    if (!liveBubble) return;
+    const t = setTimeout(() => setLiveBubble(null), 4200);
+    return () => clearTimeout(t);
+  }, [liveBubble]);
+
+  const openChat = () => {
+    setShowChat(true);
+    setUnreadChat(0);
+    setLiveBubble(null);
+  };
 
   // Join room, register instant local state sink, and subscribe to Supabase Realtime / SSE
   useEffect(() => {
@@ -284,6 +337,21 @@ export const RoomPage: React.FC<RoomPageProps> = ({
 
               <button
                 type="button"
+                onClick={openChat}
+                className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#FAF3E3] border border-[#D7C39C] flex items-center justify-center text-[#23140D] hover:bg-[#EFE3C8]"
+                title="Bình luận & cà khịa trong phòng"
+                aria-label="Bình luận"
+              >
+                <MessageCircle className="w-4 h-4 text-[#B8221A]" />
+                {unreadChat > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#B8221A] text-[#FFFBF0] text-[10px] font-extrabold flex items-center justify-center num shadow-xs">
+                    {unreadChat > 9 ? '9+' : unreadChat}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setLedgerTab('profile')}
                 className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#FAF3E3] border border-[#D7C39C] flex items-center justify-center text-[#23140D] hover:bg-[#EFE3C8]"
                 title="Hồ sơ & Số tài khoản VietQR"
@@ -373,6 +441,14 @@ export const RoomPage: React.FC<RoomPageProps> = ({
                 >
                   <Volume2 className="w-4 h-4" />
                   Chúc Tết!
+                </button>
+                <button
+                  type="button"
+                  onClick={openChat}
+                  className="btn-paper inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-[#23140D]"
+                >
+                  <MessageCircle className="w-4 h-4 text-[#B8221A]" />
+                  Bình Luận{(room.messages?.length ?? 0) > 0 ? ` (${room.messages.length})` : ''}
                 </button>
                 <button
                   type="button"
@@ -571,6 +647,14 @@ export const RoomPage: React.FC<RoomPageProps> = ({
       {showInvite && (
         <InviteModal roomCode={room.code} onClose={() => setShowInvite(false)} />
       )}
+      {showChat && (
+        <ChatDrawer
+          room={room}
+          myPlayerId={myPlayerId}
+          onClose={() => setShowChat(false)}
+          onNotify={notify}
+        />
+      )}
       {ledgerTab && (
         <LedgerModal
           room={room}
@@ -579,6 +663,32 @@ export const RoomPage: React.FC<RoomPageProps> = ({
           onClose={() => setLedgerTab(null)}
           onNotify={notify}
         />
+      )}
+
+      {/* Floating Live Comment Bubble (non-blocking, tap to open full chat!) */}
+      {liveBubble && !showChat && (
+        <div className="fixed top-[88px] sm:top-[68px] right-3 z-40 max-w-[290px] sm:max-w-xs">
+          <button
+            type="button"
+            onClick={openChat}
+            className="w-full text-left flex items-center gap-2 px-3 py-2 rounded-2xl bg-[#FFFBF0]/95 backdrop-blur-sm border-2 border-[#C68616] shadow-[0_6px_20px_rgba(35,20,13,0.2)] animate-ball-pop"
+          >
+            <PlayerAvatar
+              avatarId={liveBubble.avatarId}
+              name={liveBubble.playerName}
+              size="xs"
+              connected
+            />
+            <div className="min-w-0 flex-1">
+              <div className="text-[10px] font-extrabold text-[#B8221A] truncate">
+                {liveBubble.playerName}
+              </div>
+              <div className="text-xs font-semibold text-[#23140D] line-clamp-2 leading-snug">
+                {liveBubble.text}
+              </div>
+            </div>
+          </button>
+        </div>
       )}
 
       {/* Toast Notification */}

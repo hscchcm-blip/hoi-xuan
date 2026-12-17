@@ -266,4 +266,14 @@ test('Host QR image upload validation & Lô Tô drop_unapproved excludes unpaid 
   // Clear QR
   const cleared = await act(hostId, 'set_host_qr', { imageDataUrl: null, note: null });
   assert.equal(buildPublicState(cleared, hostId).hostQrImage, null);
+
+  // Room comments / live chat
+  await assert.rejects(() => act(p2Id, 'send_message', { text: '   ' }));
+  const chatted = await act(p2Id, 'send_message', {
+    text: '  Quay lẹ đi Chủ phòng ơi!\n\n  ',
+  });
+  const pubChat = buildPublicState(chatted, hostId);
+  assert.equal(pubChat.messages.length, 1);
+  assert.equal(pubChat.messages[0].playerName, 'Lan');
+  assert.equal(pubChat.messages[0].text, 'Quay lẹ đi Chủ phòng ơi!');
 });
