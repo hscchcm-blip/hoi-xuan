@@ -35,9 +35,7 @@ import { buildVietQrUrl, formatVnd } from '@shared/ledger';
 import { emitRoomAction } from '../lib/api';
 import { compressQrImageFile } from '../lib/imageCompress';
 import {
-  VOICE_OPTIONS,
   getLotoBgmVolume,
-  getVoiceEngineStatus,
   isLotoBgmEnabled,
   isVoiceEnabled,
   playErrorThud,
@@ -45,7 +43,6 @@ import {
   playWinFanfare,
   setLotoBgmEnabled,
   setLotoBgmVolume,
-  setSelectedVoiceId,
   setVoiceEnabled,
   speakAnnouncement,
   speakGameCueGroup,
@@ -155,11 +152,6 @@ export const LotoGame: React.FC<LotoGameProps> = ({
   const [voiceOn, setVoiceOn] = useState(isVoiceEnabled());
   const [bgmOn, setBgmOn] = useState(isLotoBgmEnabled());
   const [bgmVol, setBgmVol] = useState(getLotoBgmVolume());
-  const [voiceStatus, setVoiceStatus] = useState<{
-    mode: 'static' | 'vieneu-live' | 'browser';
-    voice: string;
-    canChooseVoice: boolean;
-  }>({ mode: 'browser', voice: 'auto', canChooseVoice: false });
 
   // Host QR uploader & start confirmation states
   const [showHostQrPanel, setShowHostQrPanel] = useState(false);
@@ -169,10 +161,6 @@ export const LotoGame: React.FC<LotoGameProps> = ({
   const [guestQrMode, setGuestQrMode] = useState<'uploaded' | 'vietqr'>('uploaded');
   const [zoomQrSrc, setZoomQrSrc] = useState<{ src: string; title: string; subtitle?: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    getVoiceEngineStatus().then(setVoiceStatus);
-  }, []);
 
   useEffect(() => {
     setQrNoteInput(room.hostQrNote ?? '');
@@ -486,58 +474,14 @@ export const LotoGame: React.FC<LotoGameProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[11px] sm:text-xs text-[#614938] num">
-                <strong>{loto.ticketPrice}đ</strong>/tờ ·{' '}
-                {loto.approvedTicketCount} tờ duyệt
-                {loto.pendingTicketCount > 0 ? ` (+${loto.pendingTicketCount} chờ)` : ''} · Hũ:{' '}
-                <strong className="text-[#B8221A]">
-                  {loto.pot}đ ({formatVnd(loto.pot * room.pointValueVnd)})
-                </strong>
-              </p>
-
-              {voiceStatus.canChooseVoice && voiceOn && (
-                <select
-                  value={voiceStatus.voice}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setSelectedVoiceId(v);
-                    setVoiceStatus((prev) => ({ ...prev, voice: v }));
-                  }}
-                  aria-label="Chọn đội MC / giọng VieNeu"
-                  className="h-7 rounded-lg bg-[#FAF3E3] border border-[#D7C39C] px-2 text-[11px] font-semibold text-[#23140D] max-w-[180px] sm:max-w-[210px] truncate"
-                >
-                  <optgroup label="Xoay tua nhiều MC (Khuyên dùng)">
-                    {VOICE_OPTIONS.filter((o) => o.group === 'troupe').map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Miền Nam & Miền Tây">
-                    {VOICE_OPTIONS.filter((o) => o.group === 'south').map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Miền Trung & Huế">
-                    {VOICE_OPTIONS.filter((o) => o.group === 'central').map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Miền Bắc">
-                    {VOICE_OPTIONS.filter((o) => o.group === 'north').map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                </select>
-              )}
-            </div>
+            <p className="text-[11px] sm:text-xs text-[#614938] num">
+              <strong>{loto.ticketPrice}đ</strong>/tờ ·{' '}
+              {loto.approvedTicketCount} tờ duyệt
+              {loto.pendingTicketCount > 0 ? ` (+${loto.pendingTicketCount} chờ)` : ''} · Hũ:{' '}
+              <strong className="text-[#B8221A]">
+                {loto.pot}đ ({formatVnd(loto.pot * room.pointValueVnd)})
+              </strong>
+            </p>
           </div>
 
           {/* Phase 1: BUYING */}

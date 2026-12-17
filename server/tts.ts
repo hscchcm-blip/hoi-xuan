@@ -9,12 +9,8 @@ export interface TetVoicePreset {
   style: string;
 }
 
-/**
- * 20 verified VieNeu v4 voices spanning North, Central (Huế / Bình Định / Hà Tĩnh),
- * and South (Sài Gòn / Miền Tây) — from classic Lô Tô callers to comedy hype MCs.
- */
+/** Official curated VieNeu v4 voice for Hội Xuân: Trâm Anh (Miền Tây) */
 export const TET_VOICE_PRESETS: TetVoicePreset[] = [
-  // Miền Nam & Miền Tây
   {
     id: 'tram-anh',
     name: 'Trâm Anh',
@@ -22,158 +18,10 @@ export const TET_VOICE_PRESETS: TetVoicePreset[] = [
     group: 'south',
     style: 'Thân thương, chuẩn rao Lô Tô',
   },
-  {
-    id: 'mai-be-phuong',
-    name: 'Mai Bé Phương',
-    region: 'Miền Nam',
-    group: 'south',
-    fun: true,
-    style: 'Vui nhộn, trẻ trung, bắt trend',
-  },
-  {
-    id: 'adam-top-top',
-    name: 'Adam Tốp Tốp',
-    region: 'Miền Nam',
-    group: 'south',
-    fun: true,
-    style: 'Hoạt náo, tấu hề cực mạnh',
-  },
-  {
-    id: 'adam-2',
-    name: 'Adam Hài',
-    region: 'Miền Nam',
-    group: 'south',
-    fun: true,
-    style: 'Tấu hài, pha trò sòng bài',
-  },
-  {
-    id: 'the-anh',
-    name: 'Thế Anh',
-    region: 'Miền Nam',
-    group: 'south',
-    style: 'Hùng hồn, vang rõ như loa hội chợ',
-  },
-  {
-    id: 'dang-quan',
-    name: 'Đăng Quân',
-    region: 'Miền Nam',
-    group: 'south',
-    style: 'Sôi động, truyền cảm, giàu năng lượng',
-  },
-  {
-    id: 'tuong-vy',
-    name: 'Tưởng Vy',
-    region: 'Miền Nam',
-    group: 'south',
-    style: 'Ngọt ngào, gần gũi, dễ mến',
-  },
-  {
-    id: 'binh-bon',
-    name: 'Bình Bon',
-    region: 'Miền Nam',
-    group: 'south',
-    fun: true,
-    style: 'Lầy lội, hài hước cực vui',
-  },
-  {
-    id: 'my-meo',
-    name: 'My Méo',
-    region: 'Miền Nam',
-    group: 'south',
-    fun: true,
-    style: 'Nhí nhảnh, tinh nghịch, vui tươi',
-  },
-
-  // Miền Trung (Huế · Bình Định · Hà Tĩnh)
-  {
-    id: 'yen-nhi-hue',
-    name: 'Yến Nhi',
-    region: 'Huế',
-    group: 'central',
-    style: 'Dịu dàng, ấm áp chuẩn cố đô',
-  },
-  {
-    id: 'trung-anh',
-    name: 'Trung Anh',
-    region: 'Huế',
-    group: 'central',
-    style: 'Nhấn nhá có cảm xúc, nhanh nhạy',
-  },
-  {
-    id: 'trung-dung',
-    name: 'Trung Dũng',
-    region: 'Bình Định',
-    group: 'central',
-    style: 'Chân chất, gần gũi, mộc mạc',
-  },
-  {
-    id: 'thanh-sen',
-    name: 'Thành Sen',
-    region: 'Hà Tĩnh',
-    group: 'central',
-    style: 'Thân quen, giòn giã miền Trung',
-  },
-
-  // Miền Bắc
-  {
-    id: 'chau-thao',
-    name: 'Châu Thảo',
-    region: 'Miền Bắc',
-    group: 'north',
-    style: 'Hoạt ngôn, sắc nét, cuốn hút',
-  },
-  {
-    id: 'ban-mai',
-    name: 'Ban Mai',
-    region: 'Miền Bắc',
-    group: 'north',
-    style: 'Rõ ràng, sang trọng, chuẩn MC',
-  },
-  {
-    id: 'nho-ngot-ngao',
-    name: 'Nhỏ Ngọt Ngào',
-    region: 'Miền Bắc',
-    group: 'north',
-    fun: true,
-    style: 'Ngọt ngào, nói chuyện siêu vui',
-  },
-  {
-    id: 'nam-nung-niu',
-    name: 'Nam Bựa',
-    region: 'Miền Bắc',
-    group: 'north',
-    fun: true,
-    style: 'Vui nhộn, bựa, cà khịa cực gắt',
-  },
-  {
-    id: 'thien-minh',
-    name: 'Thiện Minh',
-    region: 'Miền Bắc',
-    group: 'north',
-    style: 'Trầm ấm, truyền cảm, dẫn chuyện hay',
-  },
-  {
-    id: 'thai-duy-binh',
-    name: 'Thái Duy Bình',
-    region: 'Miền Bắc',
-    group: 'north',
-    style: 'Hoạt ngôn, khí thế, sôi nổi',
-  },
-  {
-    id: 'ngoc-tuan',
-    name: 'Ngọc Tuấn',
-    region: 'Miền Bắc',
-    group: 'north',
-    style: 'Chững chạc, uy tín, sang sòng',
-  },
 ];
 
 export const VOICE_TROUPE_POOLS: Record<string, string[]> = {
-  auto: TET_VOICE_PRESETS.map((v) => v.id),
-  'mix-fun': TET_VOICE_PRESETS.filter((v) => v.fun).map((v) => v.id),
-  'mix-south': TET_VOICE_PRESETS.filter((v) => v.group === 'south').map((v) => v.id),
-  'mix-central': TET_VOICE_PRESETS.filter((v) => v.group === 'central').map((v) => v.id),
-  'mix-north': TET_VOICE_PRESETS.filter((v) => v.group === 'north').map((v) => v.id),
+  auto: ['tram-anh'],
 };
 
 export const DEFAULT_VIENEU_VOICE = 'tram-anh';
@@ -253,37 +101,10 @@ export const GAME_AUDIO_CUES: Record<string, string> = {
     'Chủ phòng đã nhận tiền và duyệt vé xong xuôi! Chúc bạn ván này dò đâu trúng đó, Kinh nổ hũ luôn!',
 };
 
-/** Diverse MC voice assignment per static cue so every event feels alive with North/Central/South accents */
-export const GAME_AUDIO_CUE_VOICES: Record<string, string> = {
-  'welcome-tet': 'tram-anh',
-  'welcome-tet-2': 'adam-top-top',
-  'welcome-tet-3': 'chau-thao',
-  'welcome-tet-4': 'yen-nhi-hue',
-  'start-loto': 'tram-anh',
-  'start-loto-2': 'the-anh',
-  'start-loto-3': 'mai-be-phuong',
-  kinh: 'tram-anh',
-  'kinh-2': 'thai-duy-binh',
-  'baucua-shake-1': 'tram-anh',
-  'baucua-shake-2': 'adam-top-top',
-  'baucua-shake-3': 'nam-nung-niu',
-  'baucua-shake-4': 'trung-dung',
-  'mo-bat': 'tram-anh',
-  'mo-bat-2': 'binh-bon',
-  'xidach-deal-1': 'tram-anh',
-  'xidach-deal-2': 'chau-thao',
-  'xidach-deal-3': 'dang-quan',
-  'xidach-deal-4': 'nho-ngot-ngao',
-  'xidach-instant': 'tram-anh',
-  'xidach-instant-2': 'adam-2',
-  'xidach-ngulinh': 'tram-anh',
-  'xidach-ngulinh-2': 'my-meo',
-  'baicao-deal-1': 'tram-anh',
-  'baicao-deal-2': 'trung-anh',
-  'baicao-deal-3': 'ban-mai',
-  'baicao-deal-4': 'tuong-vy',
-  'loto-approved': 'thanh-sen',
-};
+/** All festive cues voiced consistently by Trâm Anh (Miền Tây) */
+export const GAME_AUDIO_CUE_VOICES: Record<string, string> = Object.fromEntries(
+  Object.keys(GAME_AUDIO_CUES).map((id) => [id, DEFAULT_VIENEU_VOICE])
+);
 
 export type GameAudioCueId = keyof typeof GAME_AUDIO_CUES;
 
@@ -297,8 +118,6 @@ export type AnnouncementTemplate =
   | 'xidach_settle'
   | 'baicao_reveal'
   | 'dealer_changed';
-
-const ALLOWED_VOICES = new Set(TET_VOICE_PRESETS.map((v) => v.id));
 
 // In-process cache + in-flight deduplication so 10 phones in the same room
 // requesting the exact same announcement trigger ONLY ONE VieNeu API call!
@@ -554,25 +373,9 @@ export function getVieNeuConfig() {
   };
 }
 
-/**
- * Resolves a requested voice ID or troupe pool (`auto`, `mix-fun`, `mix-south`, `mix-central`, `mix-north`)
- * deterministically using `seed` so all phones & TV in the room get the exact same MC voice per event!
- */
-export function sanitizeVoiceId(requested?: string, seed = 0): string {
-  const cfg = getVieNeuConfig();
-  if (!requested) return cfg.defaultVoice;
-  const clean = requested.trim();
-
-  const pool = VOICE_TROUPE_POOLS[clean];
-  if (pool && pool.length > 0) {
-    const idx = Math.abs(Math.round(Number(seed) || 0)) % pool.length;
-    return pool[idx];
-  }
-
-  if (ALLOWED_VOICES.has(clean) || clean === cfg.defaultVoice) {
-    return clean;
-  }
-  return cfg.defaultVoice;
+/** Always resolves cleanly to Trâm Anh (Miền Tây) */
+export function sanitizeVoiceId(_requested?: string, _seed = 0): string {
+  return DEFAULT_VIENEU_VOICE;
 }
 
 export async function synthesizeVieNeuMp3(

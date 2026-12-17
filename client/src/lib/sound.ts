@@ -7,41 +7,8 @@ export interface VoiceOption {
 }
 
 export const VOICE_OPTIONS: VoiceOption[] = [
-  // Chế độ xoay tua nhiều MC (khuyên dùng)
-  { id: 'auto', label: 'Đổi 20 MC (3 Miền · Tự động)', group: 'troupe' },
-  { id: 'mix-fun', label: 'Đội Tấu Hài (Cực lầy · Vui nhộn)', group: 'troupe' },
-  { id: 'mix-south', label: 'Gánh Lô Tô Miền Nam & Tây', group: 'troupe' },
-  { id: 'mix-central', label: 'Đội MC Miền Trung & Huế', group: 'troupe' },
-  { id: 'mix-north', label: 'Đội MC Miền Bắc', group: 'troupe' },
-
-  // Miền Nam & Miền Tây
   { id: 'tram-anh', label: 'Trâm Anh · Miền Tây', group: 'south' },
-  { id: 'mai-be-phuong', label: 'Mai Bé Phương · Nam vui nhộn', group: 'south' },
-  { id: 'adam-top-top', label: 'Adam Tốp Tốp · Nam tấu hề', group: 'south' },
-  { id: 'adam-2', label: 'Adam Hài · Nam pha trò', group: 'south' },
-  { id: 'the-anh', label: 'Thế Anh · Nam hùng hồn', group: 'south' },
-  { id: 'dang-quan', label: 'Đăng Quân · Nam sôi động', group: 'south' },
-  { id: 'tuong-vy', label: 'Tưởng Vy · Nam ngọt ngào', group: 'south' },
-  { id: 'binh-bon', label: 'Bình Bon · Nam lầy lội', group: 'south' },
-  { id: 'my-meo', label: 'My Méo · Nam nhí nhảnh', group: 'south' },
-
-  // Miền Trung
-  { id: 'yen-nhi-hue', label: 'Yến Nhi · Giọng Huế dịu dàng', group: 'central' },
-  { id: 'trung-anh', label: 'Trung Anh · Giọng Huế lanh lợi', group: 'central' },
-  { id: 'trung-dung', label: 'Trung Dũng · Bình Định', group: 'central' },
-  { id: 'thanh-sen', label: 'Thành Sen · Hà Tĩnh', group: 'central' },
-
-  // Miền Bắc
-  { id: 'chau-thao', label: 'Châu Thảo · Bắc hoạt ngôn', group: 'north' },
-  { id: 'ban-mai', label: 'Ban Mai · Bắc chuẩn MC', group: 'north' },
-  { id: 'nho-ngot-ngao', label: 'Nhỏ Ngọt Ngào · Bắc siêu vui', group: 'north' },
-  { id: 'nam-nung-niu', label: 'Nam Bựa · Bắc cà khịa hài', group: 'north' },
-  { id: 'thien-minh', label: 'Thiện Minh · Bắc truyền cảm', group: 'north' },
-  { id: 'thai-duy-binh', label: 'Thái Duy Bình · Bắc khí thế', group: 'north' },
-  { id: 'ngoc-tuan', label: 'Ngọc Tuấn · Bắc trầm ấm', group: 'north' },
 ];
-
-const TROUPE_IDS = new Set(['auto', 'mix-fun', 'mix-south', 'mix-central', 'mix-north']);
 
 interface StaticVoiceManifest {
   engine: string;
@@ -262,17 +229,12 @@ export function setVoiceEnabled(value: boolean) {
 }
 
 export function getSelectedVoiceId(): string {
-  try {
-    return localStorage.getItem(VOICE_PREF_KEY) || 'auto';
-  } catch {
-    return 'auto';
-  }
+  return 'tram-anh';
 }
 
-export function setSelectedVoiceId(voiceId: string) {
+export function setSelectedVoiceId(_voiceId: string) {
   try {
-    if (voiceId) localStorage.setItem(VOICE_PREF_KEY, voiceId);
-    else localStorage.setItem(VOICE_PREF_KEY, 'auto');
+    localStorage.setItem(VOICE_PREF_KEY, 'tram-anh');
   } catch {
     // ignore storage errors
   }
@@ -318,25 +280,24 @@ export async function getVoiceEngineStatus(): Promise<{
     fetchServerInfo(),
   ]);
   const liveEnabled = Boolean(serverInfo?.tts?.vieneuEnabled);
-  const preferred = getSelectedVoiceId();
 
   if (liveEnabled) {
     return {
       mode: 'vieneu-live',
-      voice: preferred || 'auto',
-      canChooseVoice: true,
+      voice: 'tram-anh',
+      canChooseVoice: false,
     };
   }
   if (manifest && manifest.lotoCount >= 90) {
     return {
       mode: 'static',
-      voice: manifest.voice,
+      voice: 'tram-anh',
       canChooseVoice: false,
     };
   }
   return {
     mode: 'browser',
-    voice: manifest?.voice || 'tram-anh',
+    voice: 'tram-anh',
     canChooseVoice: false,
   };
 }
@@ -433,32 +394,22 @@ export async function speakLotoNumber(num: number, chant: string, roundNumber = 
   ]);
   if (seq !== speakSeq) return;
 
-  const selected = getSelectedVoiceId() || 'auto';
   const liveEnabled = Boolean(serverInfo?.tts?.vieneuEnabled);
   const variant = Math.abs(roundNumber + num) % 4;
-  const seed = Math.abs(roundNumber * 7 + num) % 20;
 
-  // Fast path: if user pinned the static pack's exact voice and variant 0, play static MP3 immediately ($0)
-  if (
-    manifest &&
-    manifest.lotoCount >= 90 &&
-    selected === manifest.voice &&
-    variant === 0
-  ) {
+  // Variant 0 uses the instant $0 static Trâm Anh pack directly
+  if (manifest && manifest.lotoCount >= 90 && variant === 0) {
     const ok = await playAudioUrl(`/audio/loto/${num}.mp3`, seq);
     if (ok) return;
   }
 
-  // Live VieNeu multi-voice + multi-variant endpoint (Edge CDN cached immutable forever!)
+  // Variants 1..3 use Trâm Anh with varied Tết MC intros/outros (Edge CDN cached immutable!)
   if (liveEnabled) {
-    const ok = await playAudioUrl(
-      `/api/tts/loto/${num}?voice=${encodeURIComponent(selected)}&v=${variant}&seed=${seed}`,
-      seq
-    );
+    const ok = await playAudioUrl(`/api/tts/loto/${num}?voice=tram-anh&v=${variant}`, seq);
     if (ok) return;
   }
 
-  // Fallback to pre-generated static pack (instant, offline-safe)
+  // Fallback to pre-generated static Trâm Anh pack
   if (manifest && manifest.lotoCount >= 90) {
     const ok = await playAudioUrl(`/audio/loto/${num}.mp3`, seq);
     if (ok) return;
@@ -542,11 +493,10 @@ export async function speakAnnouncement(
   if (serverInfo?.tts?.vieneuEnabled) {
     stopCurrentVoice();
     const seq = speakSeq;
-    const voice = getSelectedVoiceId() || 'auto';
     const qs = new URLSearchParams({
       code: roomCode.toUpperCase(),
       tpl: template,
-      voice,
+      voice: 'tram-anh',
     });
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== null && v !== '') {
@@ -562,7 +512,7 @@ export async function speakAnnouncement(
   }
 }
 
-export async function speakGameCue(cueId: GameAudioCueId, seed = 0) {
+export async function speakGameCue(cueId: GameAudioCueId, _seed = 0) {
   if (muted || !voiceEnabled || typeof window === 'undefined') return;
   stopCurrentVoice();
   const seq = speakSeq;
@@ -573,26 +523,16 @@ export async function speakGameCue(cueId: GameAudioCueId, seed = 0) {
   ]);
   if (seq !== speakSeq) return;
 
-  const selected = getSelectedVoiceId() || 'auto';
   const hasStaticCue = Boolean(manifest?.cues?.includes(cueId));
 
-  // In `auto` mode, static cues are ALREADY pre-generated with diverse 3-region MC voices ($0 & instant!)
-  if (hasStaticCue && selected === 'auto') {
+  // All 28 cues are pre-generated in Trâm Anh's voice ($0 & instant!)
+  if (hasStaticCue) {
     const ok = await playAudioUrl(`/audio/cues/${cueId}.mp3`, seq);
     if (ok) return;
   }
 
   if (serverInfo?.tts?.vieneuEnabled) {
-    const vParam = Math.abs(Math.round(seed)) % 20;
-    const ok = await playAudioUrl(
-      `/api/tts/cue/${cueId}?voice=${encodeURIComponent(selected)}&v=${vParam}`,
-      seq
-    );
-    if (ok) return;
-  }
-
-  if (hasStaticCue) {
-    await playAudioUrl(`/audio/cues/${cueId}.mp3`, seq);
+    await playAudioUrl(`/api/tts/cue/${cueId}?voice=tram-anh`, seq);
   }
 }
 
@@ -603,21 +543,14 @@ export async function speakGameCueGroup(group: GameAudioCueGroup, seed = 0) {
   await speakGameCue(pick, seed);
 }
 
-/** Let players preview whichever MC or troupe they picked in Settings / Profile */
+/** Preview Trâm Anh's festive welcome greeting */
 export async function previewSelectedVoice() {
   if (muted) return;
   const prevVoiceEnabled = voiceEnabled;
   voiceEnabled = true;
   const step = ++previewCounter;
-  const selected = getSelectedVoiceId() || 'auto';
   const cues = CUE_GROUPS.welcome;
-  const cueId = cues[step % cues.length];
-
-  if (TROUPE_IDS.has(selected) && selected !== 'auto') {
-    await speakGameCue(cueId, step);
-  } else {
-    await speakGameCue(cueId, step);
-  }
+  await speakGameCue(cues[step % cues.length], step);
   voiceEnabled = prevVoiceEnabled;
 }
 

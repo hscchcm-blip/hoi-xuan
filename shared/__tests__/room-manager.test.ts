@@ -196,12 +196,10 @@ test('VieNeu dynamic name-calling templates build natural Vietnamese copy and re
   );
   assert.throws(() => buildAnnouncementText('arbitrary_prompt', {}));
 
-  // Verify 20-MC voice pools & 4-variant Lô Tô chants
-  assert.ok(TET_VOICE_PRESETS.length >= 20);
-  const autoVoices = new Set(Array.from({ length: 20 }, (_, i) => sanitizeVoiceId('auto', i)));
-  assert.equal(autoVoices.size, 20);
-  const centralVoice = sanitizeVoiceId('mix-central', 0);
-  assert.ok(['yen-nhi-hue', 'trung-anh', 'trung-dung', 'thanh-sen'].includes(centralVoice));
+  // Verify voice resolves consistently to Trâm Anh & 4-variant Lô Tô chants remain distinct
+  assert.equal(TET_VOICE_PRESETS.length, 1);
+  assert.equal(sanitizeVoiceId('auto', 5), 'tram-anh');
+  assert.equal(sanitizeVoiceId('mix-central', 0), 'tram-anh');
   assert.notEqual(getLotoChantVariant(25, 0), getLotoChantVariant(25, 1));
   assert.notEqual(getLotoChantVariant(25, 1), getLotoChantVariant(25, 2));
 });

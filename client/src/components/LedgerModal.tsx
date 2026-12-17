@@ -29,12 +29,7 @@ import { BAU_CUA_MASCOTS } from '@shared/games';
 import { emitRoomAction } from '../lib/api';
 import { compressQrImageFile } from '../lib/imageCompress';
 import { saveProfile } from '../lib/session';
-import {
-  VOICE_OPTIONS,
-  getSelectedVoiceId,
-  previewSelectedVoice,
-  setSelectedVoiceId,
-} from '../lib/sound';
+import { previewSelectedVoice } from '../lib/sound';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface LedgerModalProps {
@@ -79,7 +74,6 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({
   const [accountNumber, setAccountNumber] = useState(me?.bankInfo?.accountNumber || '');
   const [accountName, setAccountName] = useState(me?.bankInfo?.accountName || '');
   const [savingProfile, setSavingProfile] = useState(false);
-  const [selectedVoice, setSelectedVoice] = useState<string>(() => getSelectedVoiceId());
   const [qrNoteInput, setQrNoteInput] = useState(room.hostQrNote ?? '');
   const [uploadingHostQr, setUploadingHostQr] = useState(false);
   const qrFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -714,66 +708,25 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({
                 </div>
               </div>
 
-              {/* Voice Picker for all 4 games */}
-              <div className="paper-recessed p-4 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-bold text-[#23140D] flex items-center gap-1.5">
-                      <Volume2 className="w-4 h-4 text-[#B8221A]" />
-                      Giọng MC Hội Xuân (20 Giọng 3 Miền)
-                    </h4>
-                    <p className="text-xs text-[#614938] mt-0.5">
-                      Chế độ Tự động xoay tua 20 MC Bắc – Trung – Nam & câu rao đổi liên tục không ngán!
-                    </p>
-                  </div>
+              {/* Voice Info (Trâm Anh) */}
+              <div className="paper-recessed p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-bold text-[#23140D] flex items-center gap-1.5">
+                    <Volume2 className="w-4 h-4 text-[#B8221A]" />
+                    Giọng MC Hội Xuân: Trâm Anh (Miền Tây)
+                  </h4>
+                  <p className="text-xs text-[#614938] mt-0.5">
+                    Giọng chuẩn rao Lô Tô thân thương với kho câu chúc & câu rao đổi liên tục.
+                  </p>
                 </div>
-                <div className="flex gap-2">
-                  <select
-                    value={selectedVoice}
-                    onChange={(e) => {
-                      setSelectedVoice(e.target.value);
-                      setSelectedVoiceId(e.target.value);
-                    }}
-                    className="flex-1 min-w-0 rounded-lg bg-[#FFFBF0] border border-[#D7C39C] px-3 py-2 text-xs sm:text-sm font-semibold text-[#23140D]"
-                  >
-                    <optgroup label="Xoay tua nhiều MC (Khuyên dùng)">
-                      {VOICE_OPTIONS.filter((o) => o.group === 'troupe').map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="Miền Nam & Miền Tây">
-                      {VOICE_OPTIONS.filter((o) => o.group === 'south').map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="Miền Trung & Huế">
-                      {VOICE_OPTIONS.filter((o) => o.group === 'central').map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="Miền Bắc">
-                      {VOICE_OPTIONS.filter((o) => o.group === 'north').map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => previewSelectedVoice()}
-                    className="btn-paper inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-bold text-[#B8221A] shrink-0"
-                  >
-                    <Volume2 className="w-3.5 h-3.5" />
-                    Nghe thử
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => previewSelectedVoice()}
+                  className="btn-paper inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-bold text-[#B8221A] shrink-0"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  Nghe thử
+                </button>
               </div>
 
               {/* Host QR Upload right inside Profile as well */}
