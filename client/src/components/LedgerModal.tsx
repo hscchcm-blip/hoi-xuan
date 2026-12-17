@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   X,
   Copy,
@@ -11,6 +11,10 @@ import {
   UserCog,
   Receipt,
   Crown,
+  Volume2,
+  Upload,
+  Trash2,
+  Download,
 } from 'lucide-react';
 import type { BankInfo, RoomPublicState, SettlementTransfer } from '@shared/types';
 import {
@@ -23,7 +27,14 @@ import {
 } from '@shared/ledger';
 import { BAU_CUA_MASCOTS } from '@shared/games';
 import { emitRoomAction } from '../lib/api';
+import { compressQrImageFile } from '../lib/imageCompress';
 import { saveProfile } from '../lib/session';
+import {
+  VOICE_OPTIONS,
+  getSelectedVoiceId,
+  previewSelectedVoice,
+  setSelectedVoiceId,
+} from '../lib/sound';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface LedgerModalProps {
@@ -68,9 +79,51 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({
   const [accountNumber, setAccountNumber] = useState(me?.bankInfo?.accountNumber || '');
   const [accountName, setAccountName] = useState(me?.bankInfo?.accountName || '');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [selectedVoice, setSelectedVoice] = useState<string>(() => getSelectedVoiceId());
+  const [qrNoteInput, setQrNoteInput] = useState(room.hostQrNote ?? '');
+  const [uploadingHostQr, setUploadingHostQr] = useState(false);
+  const qrFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isHost = room.hostId === myPlayerId;
   const sortedPlayers = [...room.players].sort((a, b) => b.balance - a.balance);
+
+  const handleUploadHostQr = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingHostQr(true);
+    try {
+      const compressed = await compressQrImageFile(file);
+      const res = await emitRoomAction('set_host_qr', {
+        code: room.code,
+        imageDataUrl: compressed,
+        note: qrNoteInput.trim() || undefined,
+      });
+      if (res.ok) {
+        onNotify('Đã tải ảnh QR nhận tiền lên phòng!');
+      } else if (res.error) {
+        onNotify(res.error, true);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không xử lý được ảnh QR.', true);
+    } finally {
+      setUploadingHostQr(false);
+    }
+  };
+
+  const handleRemoveHostQr = async () => {
+    const res = await emitRoomAction('set_host_qr', {
+      code: room.code,
+      imageDataUrl: null,
+      note: null,
+    });
+    if (res.ok) {
+      setQrNoteInput('');
+      onNotify('Đã gỡ ảnh QR của phòng.');
+    } else if (res.error) {
+      onNotify(res.error, true);
+    }
+  };
 
   const handleRateChange = async (rate: number) => {
     const res = await emitRoomAction('set_point_value', {
@@ -281,7 +334,10 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({
                 ) : (
                   <div className="space-y-2">
                     {room.settlements.map((t) => {
-                      const hasQr = Boolean(t.toBankInfo?.accountNumber);
+                      const hasVietQr = Boolean(t.toBankInfo?.accountNumber);
+                      const hasHostUploadedQr =
+                        t.toId === room.hostId && Boolean(room.hostQrImage);
+                      const hasQr = hasVietQr || hasHostUploadedQr;
                       return (
                         <div
                           key={`${t.fromId}-${t.toId}`}
@@ -308,11 +364,11 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({
                                 className="btn-indigo inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold"
                               >
                                 <QrCode className="w-3.5 h-3.5" />
-                                VietQR
+                                {hasVietQr ? 'VietQR' : 'Ảnh QR'}
                               </button>
                             ) : (
                               <span
-                                title="Người nhận chưa nhập số tài khoản trong mục Hồ Sơ"
+                                title="Người nhận chưa nhập số tài khoản hoặc ảnh QR trong mục Hồ Sơ"
                                 className="text-[11px] px-2 py-1 rounded-md bg-[#EFE3C8] text-[#614938]"
                               >
                                 Chưa có STK
@@ -325,39 +381,68 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({
                   </div>
                 )}
 
-                {/* Active VietQR Display */}
-                {activeQrTransfer && activeQrTransfer.toBankInfo && (
-                  <div className="mt-3 p-4 rounded-xl bg-[#FFFDF7] border-2 border-[#1D3A5C] flex flex-col items-center gap-2.5">
-                    <div className="flex items-center justify-between w-full">
-                      <span className="text-xs font-bold text-[#1D3A5C]">
-                        VietQR: {activeQrTransfer.fromName} → {activeQrTransfer.toName}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setActiveQrTransfer(null)}
-                        className="text-xs text-[#614938] underline"
-                      >
-                        Ẩn mã
-                      </button>
+                {/* Active VietQR or Host Uploaded QR Display */}
+                {activeQrTransfer &&
+                  (activeQrTransfer.toBankInfo ||
+                    (activeQrTransfer.toId === room.hostId && room.hostQrImage)) && (
+                    <div className="mt-3 p-4 rounded-xl bg-[#FFFDF7] border-2 border-[#1D3A5C] flex flex-col items-center gap-2.5">
+                      <div className="flex items-center justify-between w-full">
+                        <span className="text-xs font-bold text-[#1D3A5C]">
+                          Chuyển khoản: {activeQrTransfer.fromName} → {activeQrTransfer.toName}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setActiveQrTransfer(null)}
+                          className="text-xs text-[#614938] underline"
+                        >
+                          Ẩn mã
+                        </button>
+                      </div>
+                      {activeQrTransfer.toBankInfo ? (
+                        <>
+                          <img
+                            src={buildVietQrUrl(
+                              activeQrTransfer.toBankInfo,
+                              activeQrTransfer.vnd,
+                              `Chot so Hoi Xuan ${room.code} ${activeQrTransfer.fromName}`
+                            )}
+                            alt="Mã chuyển khoản VietQR"
+                            className="w-56 h-auto rounded-lg border border-[#D7C39C]"
+                          />
+                          <div className="text-xs text-center text-[#614938] num">
+                            {activeQrTransfer.toBankInfo.bankCode} ·{' '}
+                            <strong>{activeQrTransfer.toBankInfo.accountNumber}</strong> ·{' '}
+                            <strong className="text-[#B8221A]">
+                              {formatVnd(activeQrTransfer.vnd)}
+                            </strong>
+                          </div>
+                        </>
+                      ) : room.hostQrImage ? (
+                        <>
+                          <img
+                            src={room.hostQrImage}
+                            alt="Ảnh QR nhận tiền Chủ phòng"
+                            className="w-56 max-h-64 object-contain rounded-lg border border-[#D7C39C] bg-white p-1"
+                          />
+                          <div className="text-xs text-center text-[#614938] num">
+                            Số tiền cần chuyển:{' '}
+                            <strong className="text-[#B8221A]">
+                              {formatVnd(activeQrTransfer.vnd)}
+                            </strong>
+                            {room.hostQrNote ? ` · ${room.hostQrNote}` : ''}
+                          </div>
+                          <a
+                            href={room.hostQrImage}
+                            download={`QR-HoiXuan-${room.code}.jpg`}
+                            className="btn-paper inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold no-underline"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Lưu ảnh QR
+                          </a>
+                        </>
+                      ) : null}
                     </div>
-                    <img
-                      src={buildVietQrUrl(
-                        activeQrTransfer.toBankInfo,
-                        activeQrTransfer.vnd,
-                        `Chot so Hoi Xuan ${room.code} ${activeQrTransfer.fromName}`
-                      )}
-                      alt="Mã chuyển khoản VietQR"
-                      className="w-56 h-auto rounded-lg border border-[#D7C39C]"
-                    />
-                    <div className="text-xs text-center text-[#614938] num">
-                      {activeQrTransfer.toBankInfo.bankCode} ·{' '}
-                      <strong>{activeQrTransfer.toBankInfo.accountNumber}</strong> ·{' '}
-                      <strong className="text-[#B8221A]">
-                        {formatVnd(activeQrTransfer.vnd)}
-                      </strong>
-                    </div>
-                  </div>
-                )}
+                  )}
               </div>
 
               {/* Leaderboard */}
@@ -628,6 +713,151 @@ export const LedgerModal: React.FC<LedgerModalProps> = ({
                   ))}
                 </div>
               </div>
+
+              {/* Voice Picker for all 4 games */}
+              <div className="paper-recessed p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-bold text-[#23140D] flex items-center gap-1.5">
+                      <Volume2 className="w-4 h-4 text-[#B8221A]" />
+                      Giọng MC Hội Xuân (20 Giọng 3 Miền)
+                    </h4>
+                    <p className="text-xs text-[#614938] mt-0.5">
+                      Chế độ Tự động xoay tua 20 MC Bắc – Trung – Nam & câu rao đổi liên tục không ngán!
+                    </p>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <select
+                    value={selectedVoice}
+                    onChange={(e) => {
+                      setSelectedVoice(e.target.value);
+                      setSelectedVoiceId(e.target.value);
+                    }}
+                    className="flex-1 min-w-0 rounded-lg bg-[#FFFBF0] border border-[#D7C39C] px-3 py-2 text-xs sm:text-sm font-semibold text-[#23140D]"
+                  >
+                    <optgroup label="Xoay tua nhiều MC (Khuyên dùng)">
+                      {VOICE_OPTIONS.filter((o) => o.group === 'troupe').map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Miền Nam & Miền Tây">
+                      {VOICE_OPTIONS.filter((o) => o.group === 'south').map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Miền Trung & Huế">
+                      {VOICE_OPTIONS.filter((o) => o.group === 'central').map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Miền Bắc">
+                      {VOICE_OPTIONS.filter((o) => o.group === 'north').map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => previewSelectedVoice()}
+                    className="btn-paper inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-bold text-[#B8221A] shrink-0"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    Nghe thử
+                  </button>
+                </div>
+              </div>
+
+              {/* Host QR Upload right inside Profile as well */}
+              {isHost && (
+                <div className="paper-recessed p-4 space-y-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-[#23140D] flex items-center gap-1.5">
+                      <QrCode className="w-4 h-4 text-[#B8221A]" />
+                      Ảnh Mã QR Nhận Tiền Của Chủ Phòng
+                    </h4>
+                    <p className="text-xs text-[#614938] mt-0.5">
+                      Tải ảnh QR ngân hàng / MoMo lên phòng để người mua vé Lô Tô hoặc chốt sổ quét chuyển trực tiếp.
+                    </p>
+                  </div>
+                  <input
+                    ref={qrFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleUploadHostQr}
+                    className="hidden"
+                  />
+                  {room.hostQrImage ? (
+                    <div className="flex items-start gap-3">
+                      <img
+                        src={room.hostQrImage}
+                        alt="Ảnh QR Chủ phòng"
+                        className="w-24 h-24 rounded-xl bg-white border border-[#D7C39C] p-1 object-contain shrink-0"
+                      />
+                      <div className="flex-1 min-w-0 space-y-2">
+                        <input
+                          type="text"
+                          maxLength={90}
+                          value={qrNoteInput}
+                          onChange={(e) => setQrNoteInput(e.target.value)}
+                          placeholder="Ghi chú (VD: VCB / MoMo - Minh)"
+                          className="w-full rounded-lg bg-[#FFFBF0] border border-[#D7C39C] px-2.5 py-1.5 text-xs"
+                        />
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            disabled={uploadingHostQr}
+                            onClick={() => qrFileInputRef.current?.click()}
+                            className="btn-paper inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            {uploadingHostQr ? 'Đang nén...' : 'Đổi ảnh'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await emitRoomAction('set_host_qr', {
+                                code: room.code,
+                                note: qrNoteInput.trim() || null,
+                              });
+                              if (res.ok) onNotify('Đã lưu ghi chú QR.');
+                            }}
+                            className="btn-paper px-2.5 py-1.5 rounded-lg text-xs font-bold"
+                          >
+                            Lưu ghi chú
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleRemoveHostQr}
+                            className="btn-paper inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#B8221A]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Gỡ
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={uploadingHostQr}
+                      onClick={() => qrFileInputRef.current?.click()}
+                      className="btn-indigo inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold"
+                    >
+                      <Upload className="w-4 h-4" />
+                      {uploadingHostQr ? 'Đang xử lý ảnh...' : 'Chọn Ảnh QR Ngân Hàng / MoMo'}
+                    </button>
+                  )}
+                </div>
+              )}
 
               <div className="paper-recessed p-4 space-y-3">
                 <div>

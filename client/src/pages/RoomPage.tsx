@@ -26,7 +26,7 @@ import {
   isSoundMuted,
   setSoundMuted,
   speakAnnouncement,
-  speakGameCue,
+  speakGameCueGroup,
 } from '../lib/sound';
 import { PlayerAvatar } from '../components/PlayerAvatar';
 import { InviteModal } from '../components/InviteModal';
@@ -94,6 +94,7 @@ export const RoomPage: React.FC<RoomPageProps> = ({
   const [muted, setMuted] = useState(isSoundMuted());
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
   const prevDealerRef = useRef<string | null>(null);
+  const welcomeTapRef = useRef<number>(0);
 
   useEffect(() => {
     if (!room) return;
@@ -366,9 +367,9 @@ export const RoomPage: React.FC<RoomPageProps> = ({
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => speakGameCue('welcome-tet')}
+                  onClick={() => speakGameCueGroup('welcome', welcomeTapRef.current++)}
                   className="btn-paper inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-[#B8221A]"
-                  title="Phát lời chúc Tết giọng VieNeu"
+                  title="Phát lời chúc Tết xoay tua nhiều MC VieNeu"
                 >
                   <Volume2 className="w-4 h-4" />
                   Chúc Tết!
@@ -551,7 +552,12 @@ export const RoomPage: React.FC<RoomPageProps> = ({
           <BauCuaGame room={room} myPlayerId={myPlayerId} onNotify={notify} />
         )}
         {room.activeGame === 'loto' && (
-          <LotoGame room={room} myPlayerId={myPlayerId} onNotify={notify} />
+          <LotoGame
+            room={room}
+            myPlayerId={myPlayerId}
+            onNotify={notify}
+            onOpenProfile={() => setLedgerTab('profile')}
+          />
         )}
         {room.activeGame === 'xidach' && (
           <XiDachGame room={room} myPlayerId={myPlayerId} onNotify={notify} />

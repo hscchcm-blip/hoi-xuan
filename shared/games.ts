@@ -454,6 +454,43 @@ export function getLotoChant(num: number): string {
   return LOTO_CHANTS[num] ?? `Con số ${num}!`;
 }
 
+const LOTO_MC_OPENERS: string[] = [
+  'Cờ ra con mấy, con mấy gì đây!',
+  'Bà con cô bác ơi, cầm bút dò kỹ giùm em nha!',
+  'Lắc lồng quay đều, xin mời lên sóng con số tiếp theo!',
+  'Hú hồn chim én, hồi hộp quá trời quá đất!',
+  'Đầu năm lộc lá đầy tay, mời cả sòng đón ngay con số này!',
+  'Nghe cho rõ, dò cho chuẩn kẻo lỡ hũ nha cả nhà!',
+  'Tèng teng teng, tiếng trống hội xuân vang lên rồi!',
+  'Ai đang chờ một số thì nín thở nghe nè!',
+];
+
+const LOTO_MC_CLOSERS: string[] = [
+  'Ai có đánh dấu liền tay nha!',
+  'Có chưa, có chưa cả nhà ơi!',
+  'Dò kỹ từng khung coi chừng sót số nha!',
+  'Sắp Kinh rồi đó, giữ vững tinh thần!',
+  'Cầu được ước thấy, lộc về tới nhà!',
+  'Nhớ đánh dấu đỏ tươi lấy hên đầu năm nha!',
+];
+
+/**
+ * Produces lively spoken variations of a Lô Tô chant (variant 0 = classic chant matching static pack;
+ * variants 1..3 combine authentic Tết MC openers & closers deterministically so CDN caches hit!).
+ */
+export function getLotoChantVariant(num: number, variant = 0): string {
+  const base = getLotoChant(num);
+  const v = Math.abs(Math.round(Number(variant) || 0)) % 4;
+  if (v === 0) return base;
+
+  const opener = LOTO_MC_OPENERS[(num + v * 3) % LOTO_MC_OPENERS.length];
+  const closer = LOTO_MC_CLOSERS[(num * 2 + v) % LOTO_MC_CLOSERS.length];
+
+  if (v === 1) return `${opener} ${base}`;
+  if (v === 2) return `${base} ${closer}`;
+  return `${opener} ${base} ${closer}`;
+}
+
 /* =========================================================
  * 3. DECK & SHARED PLAYING CARDS
  * ========================================================= */

@@ -7,7 +7,12 @@ import {
   joinOrReconnectPlayer,
 } from '../../server/roomEngine.js';
 import { MemoryRoomStore } from '../../server/store.js';
-import { buildAnnouncementText } from '../../server/tts.js';
+import {
+  TET_VOICE_PRESETS,
+  buildAnnouncementText,
+  sanitizeVoiceId,
+} from '../../server/tts.js';
+import { getLotoChantVariant } from '../games.js';
 import { calculateSettlements } from '../ledger.js';
 
 async function assertZeroSum(store: MemoryRoomStore, code: string, label: string) {
@@ -58,14 +63,26 @@ test('Serverless RoomEngine + Store end-to-end across all 4 Tet games preserves 
   assert.ok(buildPublicState(afterReveal, p2Id).baucua.dice !== null);
   await assertZeroSum(store, 'TET8', 'Bầu Cua');
 
-  // 3. Lô Tô full round
+  // 3. Lô Tô full round (Host-only caller + Ticket approval workflow)
   await act(hostId, 'select_game', { game: 'loto' });
   await act(hostId, 'loto_set_price', { price: 15 });
-  await act(hostId, 'loto_buy_ticket');
-  await act(p2Id, 'loto_buy_ticket');
-  await act(p3Id, 'loto_buy_ticket');
+  await act(hostId, 'loto_buy_ticket'); // Host auto-approved
+  await act(p2Id, 'loto_buy_ticket'); // Guest pending
+  await act(p3Id, 'loto_buy_ticket'); // Guest pending
+
+  // Strict start must reject while pending tickets exist
+  await assert.rejects(() => act(hostId, 'loto_start'));
+  // Non-host cannot start or approve
+  await assert.rejects(() => act(p2Id, 'loto_approve_tickets', { all: true }));
+  await assert.rejects(() => act(p2Id, 'loto_start', { mode: 'approve_all' }));
+
+  // Guest reports payment, Host approves all, then starts
+  await act(p2Id, 'loto_claim_paid');
+  await act(hostId, 'loto_approve_tickets', { all: true });
   await act(hostId, 'loto_start');
 
+  // Non-host (even if assigned dealer elsewhere) cannot draw Lô Tô balls
+  await assert.rejects(() => act(p2Id, 'loto_draw'));
   await assert.rejects(() => act(p2Id, 'loto_claim_kinh'));
 
   let won = false;
@@ -171,5 +188,79 @@ test('VieNeu dynamic name-calling templates build natural Vietnamese copy and re
   assert.ok(
     buildAnnouncementText('dealer_changed', { name: 'Hùng', v: 0 }).includes('Hùng')
   );
+  assert.ok(
+    buildAnnouncementText('loto_ticket_approved', { name: 'Lan', count: 2, v: 0 }).includes('Lan')
+  );
+  assert.ok(
+    buildAnnouncementText('loto_paid_claimed', { name: 'Hùng', v: 1 }).includes('Hùng')
+  );
   assert.throws(() => buildAnnouncementText('arbitrary_prompt', {}));
+
+  // Verify 20-MC voice pools & 4-variant Lô Tô chants
+  assert.ok(TET_VOICE_PRESETS.length >= 20);
+  const autoVoices = new Set(Array.from({ length: 20 }, (_, i) => sanitizeVoiceId('auto', i)));
+  assert.equal(autoVoices.size, 20);
+  const centralVoice = sanitizeVoiceId('mix-central', 0);
+  assert.ok(['yen-nhi-hue', 'trung-anh', 'trung-dung', 'thanh-sen'].includes(centralVoice));
+  assert.notEqual(getLotoChantVariant(25, 0), getLotoChantVariant(25, 1));
+  assert.notEqual(getLotoChantVariant(25, 1), getLotoChantVariant(25, 2));
+});
+
+test('Host QR image upload validation & Lô Tô drop_unapproved excludes unpaid buyers', async () => {
+  const store = new MemoryRoomStore();
+  const created = createInitialRoom({
+    code: 'QR99',
+    playerToken: 't-host',
+    name: 'Minh',
+    pointValueVnd: 2000,
+  });
+  await store.createRoom(created.room);
+  const hostId = created.playerId;
+
+  const { result: p2Id } = await store.mutateRoom('QR99', (r) => ({
+    result: joinOrReconnectPlayer(r, { playerToken: 't-p2', name: 'Lan' }),
+  }));
+  const { result: p3Id } = await store.mutateRoom('QR99', (r) => ({
+    result: joinOrReconnectPlayer(r, { playerToken: 't-p3', name: 'Tý' }),
+  }));
+
+  const act = async (actorId: string, action: string, payload: Record<string, unknown> = {}) => {
+    const res = await store.mutateRoom('QR99', (r) => {
+      const { newRound } = applyRoomAction(r, actorId, action, payload);
+      return { result: true, newRound };
+    });
+    return res.room;
+  };
+
+  const validQr = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/';
+  // Non-host cannot set QR
+  await assert.rejects(() => act(p2Id, 'set_host_qr', { imageDataUrl: validQr }));
+  // Invalid data URL rejected
+  await assert.rejects(() => act(hostId, 'set_host_qr', { imageDataUrl: 'javascript:alert(1)' }));
+  // Valid QR + note saved
+  const rQr = await act(hostId, 'set_host_qr', {
+    imageDataUrl: validQr,
+    note: 'MB Bank · Minh',
+  });
+  const pubQr = buildPublicState(rQr, p2Id);
+  assert.equal(pubQr.hostQrImage, validQr);
+  assert.equal(pubQr.hostQrNote, 'MB Bank · Minh');
+
+  // Lô Tô: Host approves p2, leaves p3 unpaid, starts with drop_unapproved
+  await act(hostId, 'select_game', { game: 'loto' });
+  await act(hostId, 'loto_buy_ticket');
+  await act(p2Id, 'loto_buy_ticket');
+  await act(p3Id, 'loto_buy_ticket');
+  await act(hostId, 'loto_approve_tickets', { targetPlayerId: p2Id });
+
+  const started = await act(hostId, 'loto_start', { mode: 'drop_unapproved' });
+  const pubStarted = buildPublicState(started, p3Id);
+  assert.equal(pubStarted.loto.approvedTicketCount, 2);
+  assert.equal(pubStarted.loto.pendingTicketCount, 0);
+  assert.equal((pubStarted.loto.tickets[p3Id] ?? []).length, 0);
+  assert.equal(pubStarted.loto.pot, 20);
+
+  // Clear QR
+  const cleared = await act(hostId, 'set_host_qr', { imageDataUrl: null, note: null });
+  assert.equal(buildPublicState(cleared, hostId).hostQrImage, null);
 });

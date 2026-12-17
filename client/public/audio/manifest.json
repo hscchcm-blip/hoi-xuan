@@ -4,17 +4,33 @@
   "lotoCount": 90,
   "cues": [
     "welcome-tet",
+    "welcome-tet-2",
+    "welcome-tet-3",
+    "welcome-tet-4",
     "start-loto",
+    "start-loto-2",
+    "start-loto-3",
     "kinh",
+    "kinh-2",
     "baucua-shake-1",
     "baucua-shake-2",
+    "baucua-shake-3",
+    "baucua-shake-4",
     "mo-bat",
+    "mo-bat-2",
     "xidach-deal-1",
     "xidach-deal-2",
+    "xidach-deal-3",
+    "xidach-deal-4",
     "xidach-instant",
+    "xidach-instant-2",
     "xidach-ngulinh",
+    "xidach-ngulinh-2",
     "baicao-deal-1",
-    "baicao-deal-2"
+    "baicao-deal-2",
+    "baicao-deal-3",
+    "baicao-deal-4",
+    "loto-approved"
   ],
-  "generatedAt": "2026-12-17T12:37:38.355Z"
+  "generatedAt": "2026-12-17T14:34:03.148Z"
 }

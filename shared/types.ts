@@ -79,6 +79,7 @@ export interface BauCuaState {
 /* ============ LÔ TÔ ============ */
 export type LotoSheetColor = 'rose' | 'gold' | 'jade' | 'indigo' | 'amber';
 export type LotoPhase = 'buying' | 'playing' | 'won';
+export type LotoTicketApprovalStatus = 'pending' | 'paid_claimed' | 'approved';
 
 export interface LotoTicket {
   id: string;
@@ -89,6 +90,8 @@ export interface LotoTicket {
   marked: number[];
   /** True when this sheet is the exact 45-number complement of the previous sheet (covering 1..90 together!) */
   isTwinComplement?: boolean;
+  /** Ticket payment approval state controlled by Host when `requireApproval` is enabled */
+  approvalStatus?: LotoTicketApprovalStatus;
 }
 
 export interface LotoWinner {
@@ -104,7 +107,14 @@ export interface LotoState {
   phase: LotoPhase;
   roundNumber: number;
   ticketPrice: number;
+  /** When true (default), non-host buyers must be approved by Host after paying before drawing starts */
+  requireApproval: boolean;
+  /** Pot of approved tickets (in points) */
   pot: number;
+  /** Total points of unapproved tickets waiting for Host confirmation */
+  pendingPot: number;
+  approvedTicketCount: number;
+  pendingTicketCount: number;
   tickets: Record<string, LotoTicket[]>;
   drawnNumbers: number[];
   currentNumber: number | null;
@@ -114,6 +124,8 @@ export interface LotoState {
   waitingPlayers: Array<{ playerId: string; playerName: string; remaining: number }>;
   autoCallSec: number | null;
   lastFalseKinh?: { playerName: string; at: number } | null;
+  lastApproved?: { playerName: string; count: number; at: number } | null;
+  lastPaidClaim?: { playerName: string; count: number; at: number } | null;
 }
 
 /* ============ XÌ DÁCH ============ */
@@ -198,6 +210,10 @@ export interface RoomPublicState {
   dealerId: string;
   activeGame: GameType;
   pointValueVnd: number;
+  /** Optional compressed QR code image (bank / MoMo / ZaloPay) uploaded by the Host */
+  hostQrImage?: string | null;
+  /** Optional short caption/note under Host's uploaded QR */
+  hostQrNote?: string | null;
   players: Player[];
   history: RoundRecord[];
   settlements: SettlementTransfer[];

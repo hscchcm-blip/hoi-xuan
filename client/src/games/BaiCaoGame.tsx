@@ -17,7 +17,7 @@ import {
   playChipTap,
   playWinFanfare,
   speakAnnouncement,
-  speakGameCue,
+  speakGameCueGroup,
 } from '../lib/sound';
 import { PlayingCard } from '../components/PlayingCard';
 import { PlayerAvatar } from '../components/PlayerAvatar';
@@ -49,7 +49,7 @@ export const BaiCaoGame: React.FC<BaiCaoGameProps> = ({
     if (prevPhaseRef.current !== bc.phase) {
       if (bc.phase === 'peeling') {
         playCardFlip();
-        speakGameCue(bc.roundNumber % 2 === 0 ? 'baicao-deal-2' : 'baicao-deal-1');
+        speakGameCueGroup('baicao-deal', bc.roundNumber);
       }
       if (bc.phase === 'revealed') {
         if (myHand?.outcome === 'win') playWinFanfare();

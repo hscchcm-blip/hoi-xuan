@@ -18,7 +18,7 @@ import {
   playChipTap,
   playWinFanfare,
   speakAnnouncement,
-  speakGameCue,
+  speakGameCueGroup,
 } from '../lib/sound';
 
 interface BauCuaGameProps {
@@ -64,7 +64,7 @@ export const BauCuaGame: React.FC<BauCuaGameProps> = ({
     if (prev !== bc.phase) {
       if (bc.phase === 'shaking') {
         playBowlShake();
-        speakGameCue(bc.roundNumber % 2 === 0 ? 'baucua-shake-2' : 'baucua-shake-1');
+        speakGameCueGroup('baucua-shake', bc.roundNumber);
       }
       if (bc.phase === 'revealed') {
         const myDelta = bc.lastPayouts[myPlayerId] ?? 0;

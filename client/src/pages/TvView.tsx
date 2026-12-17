@@ -1,20 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Crown, Trophy, Volume2, VolumeX, BellRing, Sparkles } from 'lucide-react';
+import { Crown, Trophy, Volume2, VolumeX, BellRing, Sparkles, Music } from 'lucide-react';
 import type { BauCuaMascot, RoomPublicState, ServerNetworkInfo } from '@shared/types';
 import { BAU_CUA_MASCOTS } from '@shared/games';
 import { formatPoints, formatVnd } from '@shared/ledger';
 import { apiFetchRoomState, fetchServerInfo } from '../lib/api';
 import { subscribeToRoom } from '../lib/realtime';
 import {
+  isLotoBgmEnabled,
   isSoundMuted,
   playBowlReveal,
   playBowlShake,
   playLotoBall,
   playWinFanfare,
+  setLotoBgmEnabled,
   setSoundMuted,
   speakAnnouncement,
-  speakGameCue,
+  speakGameCueGroup,
   speakLotoNumber,
+  syncLotoBgmPlayback,
 } from '../lib/sound';
 import { QrCodeBox } from '../components/QrCodeBox';
 import { PlayerAvatar } from '../components/PlayerAvatar';
@@ -29,9 +32,11 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
   const [error, setError] = useState<string | null>(null);
   const [netInfo, setNetInfo] = useState<ServerNetworkInfo | null>(null);
   const [muted, setMuted] = useState(isSoundMuted());
+  const [bgmOn, setBgmOn] = useState(isLotoBgmEnabled());
 
   const prevLotoNum = useRef<number | null>(null);
   const prevLotoPhase = useRef<string>('buying');
+  const prevLotoApprovedAt = useRef<number>(0);
   const prevBauCuaPhase = useRef<string>('betting');
   const prevXiDachPhase = useRef<string>('betting');
   const prevBaiCaoPhase = useRef<string>('betting');
@@ -96,13 +101,31 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
     ) {
       playLotoBall();
       if (room.loto.currentChant) {
-        speakLotoNumber(room.loto.currentNumber, room.loto.currentChant);
+        speakLotoNumber(room.loto.currentNumber, room.loto.currentChant, room.loto.roundNumber);
       }
       prevLotoNum.current = room.loto.currentNumber;
     }
+    if (
+      room.activeGame === 'loto' &&
+      room.loto.lastApproved &&
+      room.loto.lastApproved.at !== prevLotoApprovedAt.current &&
+      Date.now() - room.loto.lastApproved.at < 8000
+    ) {
+      prevLotoApprovedAt.current = room.loto.lastApproved.at;
+      speakAnnouncement(
+        room.code,
+        'loto_ticket_approved',
+        {
+          name: room.loto.lastApproved.playerName,
+          count: room.loto.lastApproved.count,
+          v: room.loto.roundNumber + room.loto.approvedTicketCount,
+        },
+        'loto-approved'
+      );
+    }
     if (room.activeGame === 'loto' && prevLotoPhase.current !== room.loto.phase) {
       if (prevLotoPhase.current === 'buying' && room.loto.phase === 'playing') {
-        speakGameCue('start-loto');
+        speakGameCueGroup('start-loto', room.loto.roundNumber);
       }
       if (room.loto.phase === 'won' && room.loto.winners[0]) {
         playWinFanfare();
@@ -122,7 +145,7 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
     if (room.activeGame === 'baucua' && prevBauCuaPhase.current !== room.baucua.phase) {
       if (room.baucua.phase === 'shaking') {
         playBowlShake();
-        speakGameCue(room.baucua.roundNumber % 2 === 0 ? 'baucua-shake-2' : 'baucua-shake-1');
+        speakGameCueGroup('baucua-shake', room.baucua.roundNumber);
       }
       if (room.baucua.phase === 'revealed') {
         playBowlReveal();
@@ -157,7 +180,7 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
     }
     if (room.activeGame === 'xidach' && prevXiDachPhase.current !== room.xidach.phase) {
       if (room.xidach.phase === 'players_turn') {
-        speakGameCue(room.xidach.roundNumber % 2 === 0 ? 'xidach-deal-2' : 'xidach-deal-1');
+        speakGameCueGroup('xidach-deal', room.xidach.roundNumber);
       }
       if (room.xidach.phase === 'settled') {
         const dealerName = room.players.find((p) => p.id === room.dealerId)?.name ?? 'Nhà Cái';
@@ -185,7 +208,7 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
     }
     if (room.activeGame === 'baicao' && prevBaiCaoPhase.current !== room.baicao.phase) {
       if (room.baicao.phase === 'peeling') {
-        speakGameCue(room.baicao.roundNumber % 2 === 0 ? 'baicao-deal-2' : 'baicao-deal-1');
+        speakGameCueGroup('baicao-deal', room.baicao.roundNumber);
       }
       if (room.baicao.phase === 'revealed') {
         let topName = '';
@@ -209,10 +232,25 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
     }
   }, [room]);
 
+  // Play looping Lô Tô remix BGM on TV during active drawing (auto-ducks when MC calls a ball!)
+  useEffect(() => {
+    const active = Boolean(room && room.activeGame === 'loto' && room.loto.phase === 'playing');
+    syncLotoBgmPlayback(active);
+    return () => {
+      syncLotoBgmPlayback(false);
+    };
+  }, [room?.activeGame, room?.loto.phase]);
+
   const toggleMute = () => {
     const next = !muted;
     setMuted(next);
     setSoundMuted(next);
+  };
+
+  const toggleBgm = () => {
+    const next = !bgmOn;
+    setBgmOn(next);
+    setLotoBgmEnabled(next);
   };
 
   const isLocalhost =
@@ -289,10 +327,24 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
           </span>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3">
           <span className="text-sm font-semibold num opacity-90">
             1 điểm = {formatVnd(room.pointValueVnd)}
           </span>
+          {room.activeGame === 'loto' && (
+            <button
+              type="button"
+              onClick={toggleBgm}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold ${
+                bgmOn
+                  ? 'bg-[#E4AE3B] text-[#23140D]'
+                  : 'bg-[#FFFBF0]/15 hover:bg-[#FFFBF0]/25 text-[#FFFBF0]'
+              }`}
+            >
+              <Music className="w-4 h-4" />
+              {bgmOn ? 'Nhạc Lô Tô: Bật' : 'Nhạc Lô Tô: Tắt'}
+            </button>
+          )}
           <button
             type="button"
             onClick={toggleMute}
@@ -428,19 +480,38 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
 
           {room.activeGame === 'loto' && (
             <div className="flex-1 flex flex-col gap-4">
-              {/* Top Current Ball & Chant */}
+              {/* Top Current Ball & Chant (or Host QR during buying) */}
               <div className="flex items-center gap-6 p-5 rounded-2xl bg-[#F5E9CE] border border-[#D7C39C]">
-                <div
-                  key={room.loto.currentNumber ?? 'none'}
-                  className="animate-ball-pop w-32 h-32 rounded-full bg-[#B8221A] text-[#FFFBF0] border-4 border-[#E4AE3B] shadow-lg flex items-center justify-center shrink-0"
-                >
-                  <span className="font-display text-6xl font-extrabold num">
-                    {room.loto.currentNumber ?? '—'}
-                  </span>
-                </div>
+                {room.loto.phase === 'buying' && room.hostQrImage ? (
+                  <div className="w-36 h-36 rounded-2xl bg-white border-2 border-[#C68616] p-1.5 shadow-md shrink-0 flex items-center justify-center">
+                    <img
+                      src={room.hostQrImage}
+                      alt="Quét QR đóng tiền vé Lô Tô"
+                      className="w-full h-full object-contain rounded-lg"
+                    />
+                  </div>
+                ) : (
+                  <div
+                    key={room.loto.currentNumber ?? 'none'}
+                    className="animate-ball-pop w-32 h-32 rounded-full bg-[#B8221A] text-[#FFFBF0] border-4 border-[#E4AE3B] shadow-lg flex items-center justify-center shrink-0"
+                  >
+                    <span className="font-display text-6xl font-extrabold num">
+                      {room.loto.currentNumber ?? '—'}
+                    </span>
+                  </div>
+                )}
                 <div className="flex-1 space-y-2">
-                  <div className="flex items-center gap-3 text-sm font-bold text-[#614938] num">
-                    <span>Đã quay {room.loto.drawnNumbers.length} / 90 số</span>
+                  <div className="flex flex-wrap items-center gap-3 text-sm font-bold text-[#614938] num">
+                    {room.loto.phase === 'buying' ? (
+                      <span>
+                        Đã duyệt {room.loto.approvedTicketCount} tờ
+                        {room.loto.pendingTicketCount > 0
+                          ? ` · Chờ duyệt ${room.loto.pendingTicketCount} tờ`
+                          : ''}
+                      </span>
+                    ) : (
+                      <span>Đã quay {room.loto.drawnNumbers.length} / 90 số</span>
+                    )}
                     <span>·</span>
                     <span className="text-[#B8221A]">
                       Hũ thưởng: {room.loto.pot} điểm ({formatVnd(room.loto.pot * room.pointValueVnd)})
@@ -449,7 +520,11 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
                   <div className="font-display text-2xl lg:text-3xl font-extrabold text-[#23140D] leading-snug">
                     {room.loto.phase === 'won' && room.loto.winners[0]
                       ? `KINH RỒI! ${room.loto.winners[0].playerName} THẮNG TRỌN ${room.loto.winners[0].payout} ĐIỂM!`
-                      : room.loto.currentChant || 'Mời cả nhà mua vé trên điện thoại!'}
+                      : room.loto.phase === 'buying'
+                        ? room.hostQrImage
+                          ? `Mua vé trên điện thoại & quét QR bên trái để chuyển tiền cho Chủ phòng!${room.hostQrNote ? ` (${room.hostQrNote})` : ''}`
+                          : 'Mời cả nhà mua vé trên điện thoại & chờ Chủ phòng duyệt vé!'
+                        : room.loto.currentChant || 'Chờ Chủ phòng bấm quay số đầu tiên!'}
                   </div>
                   {room.loto.waitingPlayers.length > 0 && room.loto.phase === 'playing' && (
                     <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FFF4D6] border border-[#C68616] text-sm font-bold text-[#B8221A]">

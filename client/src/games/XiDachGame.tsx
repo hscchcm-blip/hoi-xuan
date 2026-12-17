@@ -18,7 +18,7 @@ import {
   playChipTap,
   playWinFanfare,
   speakAnnouncement,
-  speakGameCue,
+  speakGameCueGroup,
 } from '../lib/sound';
 import { PlayingCard } from '../components/PlayingCard';
 import { PlayerAvatar } from '../components/PlayerAvatar';
@@ -53,22 +53,16 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
   useEffect(() => {
     if (!announcedNguLinhRef.current && myHand?.evalInfo?.category === 'ngu_linh') {
       announcedNguLinhRef.current = true;
-      speakGameCue('xidach-ngulinh');
+      speakGameCueGroup('xidach-ngulinh', xd.roundNumber);
     }
-  }, [myHand?.evalInfo?.category]);
+  }, [myHand?.evalInfo?.category, xd.roundNumber]);
 
   useEffect(() => {
     if (prevPhaseRef.current !== xd.phase) {
       if (xd.phase === 'players_turn') {
         playCardFlip();
         const hasInstant = Object.values(xd.hands).some((h) => h.status === 'instant');
-        speakGameCue(
-          hasInstant
-            ? 'xidach-instant'
-            : xd.roundNumber % 2 === 0
-              ? 'xidach-deal-2'
-              : 'xidach-deal-1'
-        );
+        speakGameCueGroup(hasInstant ? 'xidach-instant' : 'xidach-deal', xd.roundNumber);
       }
       if (xd.phase === 'settled') {
         const myWin = myHand?.outcome === 'win';

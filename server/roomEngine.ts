@@ -24,6 +24,7 @@ import type {
   Card,
   GameType,
   LotoTicket,
+  LotoTicketApprovalStatus,
   Player,
   RoomPublicState,
   RoundRecord,
@@ -60,6 +61,8 @@ export interface StoredRoom {
   dealerId: string;
   activeGame: GameType;
   pointValueVnd: number;
+  hostQrImage?: string | null;
+  hostQrNote?: string | null;
   players: Player[];
   tokenToPlayerId: Record<string, string>;
   history: RoundRecord[];
@@ -81,6 +84,7 @@ export interface StoredRoom {
     phase: 'buying' | 'playing' | 'won';
     roundNumber: number;
     ticketPrice: number;
+    requireApproval?: boolean;
     tickets: Record<string, LotoTicket[]>;
     drawnNumbers: number[];
     remainingPool: number[];
@@ -89,6 +93,8 @@ export interface StoredRoom {
     winners: RoomPublicState['loto']['winners'];
     autoCallSec: number | null;
     lastFalseKinh: { playerName: string; at: number } | null;
+    lastApproved?: { playerName: string; count: number; at: number } | null;
+    lastPaidClaim?: { playerName: string; count: number; at: number } | null;
     pendingBotKinhId: string | null;
   };
 
@@ -161,6 +167,8 @@ export function createInitialRoom(params: {
       params.pointValueVnd && params.pointValueVnd >= 100
         ? Math.round(params.pointValueVnd)
         : 1000,
+    hostQrImage: null,
+    hostQrNote: null,
     players: [player],
     tokenToPlayerId: { [params.playerToken]: playerId },
     history: [],
@@ -180,6 +188,7 @@ export function createInitialRoom(params: {
       phase: 'buying',
       roundNumber: 1,
       ticketPrice: 10,
+      requireApproval: true,
       tickets: {},
       drawnNumbers: [],
       remainingPool: Array.from({ length: 90 }, (_, i) => i + 1),
@@ -188,6 +197,8 @@ export function createInitialRoom(params: {
       winners: [],
       autoCallSec: null,
       lastFalseKinh: null,
+      lastApproved: null,
+      lastPaidClaim: null,
       pendingBotKinhId: null,
     },
     xidach: {
@@ -297,6 +308,14 @@ function assertDealerOrHost(room: StoredRoom, playerId: string) {
   }
 }
 
+function getTicketApprovalStatus(ticket: LotoTicket): LotoTicketApprovalStatus {
+  return ticket.approvalStatus ?? 'approved';
+}
+
+function isLotoApprovalRequired(room: StoredRoom): boolean {
+  return room.loto.requireApproval !== false;
+}
+
 function applyDeltas(
   room: StoredRoom,
   game: Exclude<GameType, 'lobby'>,
@@ -353,7 +372,9 @@ function populateBotBetsForCurrentGame(room: StoredRoom) {
     for (const bot of bots) {
       if (!room.loto.tickets[bot.id] || room.loto.tickets[bot.id].length === 0) {
         const color = LOTO_COLORS[crypto.randomInt(LOTO_COLORS.length)];
-        room.loto.tickets[bot.id] = [generateLotoTicket(crypto.randomUUID(), color)];
+        const ticket = generateLotoTicket(crypto.randomUUID(), color);
+        ticket.approvalStatus = 'approved';
+        room.loto.tickets[bot.id] = [ticket];
       }
     }
   }
@@ -524,7 +545,12 @@ function claimLotoKinhInternal(room: StoredRoom, playerId: string): RoundRecord 
   const player = findPlayer(room, playerId);
   if (!player) throw new Error('Không tìm thấy người chơi.');
 
-  const tickets = room.loto.tickets[playerId] ?? [];
+  const tickets = (room.loto.tickets[playerId] ?? []).filter(
+    (t) => getTicketApprovalStatus(t) === 'approved'
+  );
+  if (tickets.length === 0) {
+    throw new Error('Bạn chưa có tờ vé nào được duyệt trong ván này.');
+  }
   for (const ticket of tickets) {
     const win = verifyLotoKinh(ticket, room.loto.drawnNumbers);
     if (win) {
@@ -534,8 +560,9 @@ function claimLotoKinhInternal(room: StoredRoom, playerId: string): RoundRecord 
       let totalPot = 0;
       const deltas: Record<string, number> = {};
       for (const [pid, tList] of Object.entries(room.loto.tickets)) {
-        if (tList.length === 0) continue;
-        const cost = tList.length * room.loto.ticketPrice;
+        const approvedCount = tList.filter((t) => getTicketApprovalStatus(t) === 'approved').length;
+        if (approvedCount === 0) continue;
+        const cost = approvedCount * room.loto.ticketPrice;
         totalPot += cost;
         deltas[pid] = (deltas[pid] ?? 0) - cost;
       }
@@ -643,6 +670,31 @@ export function applyRoomAction(
       assertHost(room, playerId);
       const val = Number(payload.pointValueVnd);
       room.pointValueVnd = Math.max(100, Math.min(10_000_000, Math.round(val || 1000)));
+      return {};
+    }
+
+    case 'set_host_qr': {
+      assertHost(room, playerId);
+      if (payload.imageDataUrl === null) {
+        room.hostQrImage = null;
+        if (payload.note === null || payload.note === '') {
+          room.hostQrNote = null;
+        }
+      } else if (typeof payload.imageDataUrl === 'string') {
+        const img = payload.imageDataUrl.trim();
+        if (!/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(img)) {
+          throw new Error('Ảnh mã QR không hợp lệ. Vui lòng chọn ảnh JPG, PNG hoặc WebP.');
+        }
+        if (img.length > 260_000) {
+          throw new Error('Ảnh mã QR quá nặng (vượt quá 190 KB). Hãy thử ảnh nhỏ hơn.');
+        }
+        room.hostQrImage = img;
+      }
+      if (typeof payload.note === 'string') {
+        room.hostQrNote = payload.note.trim().slice(0, 90) || null;
+      } else if (payload.note === null) {
+        room.hostQrNote = null;
+      }
       return {};
     }
 
@@ -850,17 +902,39 @@ export function applyRoomAction(
       return {};
     }
 
+    case 'loto_set_require_approval': {
+      assertHost(room, playerId);
+      if (room.loto.phase !== 'buying') {
+        throw new Error('Chỉ đổi chế độ duyệt vé khi đang bán vé.');
+      }
+      const next = Boolean(payload.requireApproval);
+      room.loto.requireApproval = next;
+      if (!next) {
+        for (const list of Object.values(room.loto.tickets)) {
+          for (const t of list) {
+            t.approvalStatus = 'approved';
+          }
+        }
+      }
+      return {};
+    }
+
     case 'loto_buy_ticket': {
       if (room.loto.phase !== 'buying') throw new Error('Đã đóng quầy bán vé cho ván này.');
       const list = room.loto.tickets[playerId] ?? [];
       if (list.length >= 4) throw new Error('Mỗi người mua tối đa 4 tờ vé đầy đủ một ván.');
+      const buyer = findPlayer(room, playerId);
       // Every even ticket (#2, #4) automatically complements the previous sheet (#1, #3)
       // forming an authentic Vietnamese twin pair covering ALL 90 numbers (1..90)!
       const pairBase = list.length % 2 === 1 ? list[list.length - 1] : undefined;
       const color = pairBase
         ? pairBase.sheetColor
         : LOTO_COLORS[Math.floor(list.length / 2) % LOTO_COLORS.length];
-      list.push(generateLotoTicket(crypto.randomUUID(), color, pairBase));
+      const ticket = generateLotoTicket(crypto.randomUUID(), color, pairBase);
+      const needsApproval =
+        isLotoApprovalRequired(room) && playerId !== room.hostId && !buyer?.isBot;
+      ticket.approvalStatus = needsApproval ? 'pending' : 'approved';
+      list.push(ticket);
       room.loto.tickets[playerId] = list;
       return {};
     }
@@ -869,6 +943,17 @@ export function applyRoomAction(
       if (room.loto.phase !== 'buying') return {};
       const ticketId = String(payload.ticketId || '');
       const list = room.loto.tickets[playerId] ?? [];
+      const target = list.find((t) => t.id === ticketId);
+      if (!target) return {};
+      if (
+        playerId !== room.hostId &&
+        isLotoApprovalRequired(room) &&
+        getTicketApprovalStatus(target) === 'approved'
+      ) {
+        throw new Error(
+          'Tờ vé này đã được Chủ phòng duyệt đóng tiền — nhờ Chủ phòng huỷ giúp nếu cần nhé!'
+        );
+      }
       room.loto.tickets[playerId] = list.filter((t) => t.id !== ticketId);
       return {};
     }
@@ -879,30 +964,150 @@ export function applyRoomAction(
       const list = room.loto.tickets[playerId] ?? [];
       const idx = list.findIndex((t) => t.id === ticketId);
       if (idx >= 0) {
+        const prevStatus = list[idx].approvalStatus;
         const pairBase =
           idx % 2 === 1 && list[idx - 1] ? list[idx - 1] : undefined;
-        list[idx] = generateLotoTicket(ticketId, list[idx].sheetColor, pairBase);
+        const nextSheet = generateLotoTicket(ticketId, list[idx].sheetColor, pairBase);
+        nextSheet.approvalStatus = prevStatus;
+        list[idx] = nextSheet;
         // If user rerolled sheet #1 of a twin pair, also update sheet #2 so the 90-number pair stays intact!
         if (idx % 2 === 0 && list[idx + 1]?.isTwinComplement) {
-          list[idx + 1] = generateLotoTicket(
+          const twinStatus = list[idx + 1].approvalStatus;
+          const nextTwin = generateLotoTicket(
             list[idx + 1].id,
             list[idx].sheetColor,
             list[idx]
           );
+          nextTwin.approvalStatus = twinStatus;
+          list[idx + 1] = nextTwin;
         }
       }
       return {};
     }
 
-    case 'loto_start': {
-      assertDealerOrHost(room, playerId);
+    case 'loto_claim_paid': {
       if (room.loto.phase !== 'buying') return {};
-      const totalTickets = Object.values(room.loto.tickets).reduce(
-        (sum, arr) => sum + arr.length,
+      const list = room.loto.tickets[playerId] ?? [];
+      let changed = 0;
+      for (const t of list) {
+        if (getTicketApprovalStatus(t) === 'pending') {
+          t.approvalStatus = 'paid_claimed';
+          changed++;
+        }
+      }
+      if (changed === 0) {
+        const hasClaimed = list.some((t) => getTicketApprovalStatus(t) === 'paid_claimed');
+        if (hasClaimed) {
+          throw new Error('Bạn đã báo chuyển khoản rồi — chờ Chủ phòng bấm duyệt nhé!');
+        }
+        return {};
+      }
+      const pName = findPlayer(room, playerId)?.name ?? 'Người chơi';
+      room.loto.lastPaidClaim = { playerName: pName, count: changed, at: Date.now() };
+      return {};
+    }
+
+    case 'loto_approve_tickets': {
+      assertHost(room, playerId);
+      if (room.loto.phase !== 'buying') return {};
+
+      const approveAll = Boolean(payload.all);
+      const targetPlayerId =
+        typeof payload.targetPlayerId === 'string' ? payload.targetPlayerId : '';
+      const ticketId = typeof payload.ticketId === 'string' ? payload.ticketId : '';
+
+      let approvedNow = 0;
+      let lastApprovedName = '';
+
+      for (const [pid, list] of Object.entries(room.loto.tickets)) {
+        if (!approveAll && targetPlayerId && pid !== targetPlayerId) continue;
+        for (const t of list) {
+          if (ticketId && t.id !== ticketId) continue;
+          if (getTicketApprovalStatus(t) !== 'approved') {
+            t.approvalStatus = 'approved';
+            approvedNow++;
+            lastApprovedName = findPlayer(room, pid)?.name ?? 'Người chơi';
+          }
+        }
+      }
+
+      if (approvedNow > 0) {
+        room.loto.lastApproved = {
+          playerName: approveAll && !targetPlayerId ? 'cả phòng' : lastApprovedName,
+          count: approvedNow,
+          at: Date.now(),
+        };
+      }
+      return {};
+    }
+
+    case 'loto_reject_tickets': {
+      assertHost(room, playerId);
+      if (room.loto.phase !== 'buying') return {};
+      const targetPlayerId =
+        typeof payload.targetPlayerId === 'string' ? payload.targetPlayerId : '';
+      const ticketId = typeof payload.ticketId === 'string' ? payload.ticketId : '';
+      const includeApproved = Boolean(payload.includeApproved);
+
+      if (ticketId) {
+        for (const [pid, list] of Object.entries(room.loto.tickets)) {
+          room.loto.tickets[pid] = list.filter((t) => t.id !== ticketId);
+        }
+        return {};
+      }
+      if (targetPlayerId && room.loto.tickets[targetPlayerId]) {
+        room.loto.tickets[targetPlayerId] = includeApproved
+          ? []
+          : room.loto.tickets[targetPlayerId].filter(
+              (t) => getTicketApprovalStatus(t) === 'approved'
+            );
+      }
+      return {};
+    }
+
+    case 'loto_start': {
+      assertHost(room, playerId);
+      if (room.loto.phase !== 'buying') return {};
+
+      const mode = String(payload.mode || 'strict') as
+        | 'strict'
+        | 'approve_all'
+        | 'drop_unapproved';
+
+      let pendingCount = 0;
+      for (const list of Object.values(room.loto.tickets)) {
+        for (const t of list) {
+          if (getTicketApprovalStatus(t) !== 'approved') pendingCount++;
+        }
+      }
+
+      if (pendingCount > 0) {
+        if (mode === 'approve_all') {
+          for (const list of Object.values(room.loto.tickets)) {
+            for (const t of list) {
+              t.approvalStatus = 'approved';
+            }
+          }
+        } else if (mode === 'drop_unapproved') {
+          for (const [pid, list] of Object.entries(room.loto.tickets)) {
+            room.loto.tickets[pid] = list.filter(
+              (t) => getTicketApprovalStatus(t) === 'approved'
+            );
+          }
+        } else {
+          throw new Error(
+            `Còn ${pendingCount} tờ vé chưa duyệt đóng tiền! Hãy duyệt hoặc bỏ vé chưa đóng trước khi quay.`
+          );
+        }
+      }
+
+      const approvedTotal = Object.values(room.loto.tickets).reduce(
+        (sum, arr) =>
+          sum + arr.filter((t) => getTicketApprovalStatus(t) === 'approved').length,
         0
       );
-      if (totalTickets === 0) {
-        throw new Error('Cần ít nhất 1 tờ vé được mua trước khi quay số!');
+      if (approvedTotal === 0) {
+        throw new Error('Cần ít nhất 1 tờ vé đã duyệt trước khi quay số!');
       }
       room.loto.phase = 'playing';
       room.loto.drawnNumbers = [];
@@ -916,7 +1121,7 @@ export function applyRoomAction(
     }
 
     case 'loto_draw': {
-      assertDealerOrHost(room, playerId);
+      assertHost(room, playerId);
       if (room.loto.phase !== 'playing') return {};
 
       // If a bot already completed a row on the PREVIOUS draw and no human beat it, bot claims Kinh now!
@@ -959,7 +1164,7 @@ export function applyRoomAction(
     }
 
     case 'loto_auto_call': {
-      assertDealerOrHost(room, playerId);
+      assertHost(room, playerId);
       const sec = payload.intervalSec === null ? null : Number(payload.intervalSec);
       room.loto.autoCallSec =
         sec && sec >= 3 && room.loto.phase === 'playing' ? Math.round(sec) : null;
@@ -985,7 +1190,7 @@ export function applyRoomAction(
     }
 
     case 'loto_new_round': {
-      assertDealerOrHost(room, playerId);
+      assertHost(room, playerId);
       room.loto.phase = 'buying';
       room.loto.roundNumber += 1;
       room.loto.tickets = {};
@@ -996,6 +1201,8 @@ export function applyRoomAction(
       room.loto.winners = [];
       room.loto.autoCallSec = null;
       room.loto.lastFalseKinh = null;
+      room.loto.lastApproved = null;
+      room.loto.lastPaidClaim = null;
       room.loto.pendingBotKinhId = null;
       populateBotBetsForCurrentGame(room);
       return {};
@@ -1326,14 +1533,23 @@ export function buildPublicState(
     bcPhase = 'peeking';
   }
 
-  // Lô Tô derived stats
+  // Lô Tô derived stats (approved pot vs pending tickets)
   const drawnSet = new Set(room.loto.drawnNumbers);
   let lotoPot = 0;
+  let lotoPendingPot = 0;
+  let approvedTicketCount = 0;
+  let pendingTicketCount = 0;
   const waitingPlayers: RoomPublicState['loto']['waitingPlayers'] = [];
   for (const [pid, tList] of Object.entries(room.loto.tickets)) {
-    lotoPot += tList.length * room.loto.ticketPrice;
-    if (room.loto.phase === 'playing' && tList.length > 0) {
-      const minRem = Math.min(...tList.map((t) => getTicketMinRemaining(t, drawnSet)));
+    const approvedList = tList.filter((t) => getTicketApprovalStatus(t) === 'approved');
+    const pendingList = tList.filter((t) => getTicketApprovalStatus(t) !== 'approved');
+    approvedTicketCount += approvedList.length;
+    pendingTicketCount += pendingList.length;
+    lotoPot += approvedList.length * room.loto.ticketPrice;
+    lotoPendingPot += pendingList.length * room.loto.ticketPrice;
+
+    if (room.loto.phase === 'playing' && approvedList.length > 0) {
+      const minRem = Math.min(...approvedList.map((t) => getTicketMinRemaining(t, drawnSet)));
       if (minRem <= 1) {
         waitingPlayers.push({
           playerId: pid,
@@ -1415,6 +1631,8 @@ export function buildPublicState(
     dealerId: room.dealerId,
     activeGame: room.activeGame,
     pointValueVnd: room.pointValueVnd,
+    hostQrImage: room.hostQrImage ?? null,
+    hostQrNote: room.hostQrNote ?? null,
     players: room.players,
     history: room.history,
     settlements,
@@ -1431,7 +1649,11 @@ export function buildPublicState(
       phase: room.loto.phase,
       roundNumber: room.loto.roundNumber,
       ticketPrice: room.loto.ticketPrice,
+      requireApproval: isLotoApprovalRequired(room),
       pot: lotoPot,
+      pendingPot: lotoPendingPot,
+      approvedTicketCount,
+      pendingTicketCount,
       tickets: room.loto.tickets,
       drawnNumbers: room.loto.drawnNumbers,
       currentNumber: room.loto.currentNumber,
@@ -1440,6 +1662,8 @@ export function buildPublicState(
       waitingPlayers,
       autoCallSec: room.loto.autoCallSec,
       lastFalseKinh: room.loto.lastFalseKinh,
+      lastApproved: room.loto.lastApproved ?? null,
+      lastPaidClaim: room.loto.lastPaidClaim ?? null,
     },
     xidach: {
       phase: room.xidach.phase,

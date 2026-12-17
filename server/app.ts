@@ -11,9 +11,10 @@ import {
   resolvePlayerId,
 } from './roomEngine.js';
 import { getRoomStore } from './store.js';
-import { getLotoChant } from '../shared/games.js';
+import { getLotoChantVariant } from '../shared/games.js';
 import {
   GAME_AUDIO_CUES,
+  GAME_AUDIO_CUE_VOICES,
   buildAnnouncementText,
   getVieNeuConfig,
   synthesizeVieNeuMp3,
@@ -86,7 +87,7 @@ export function createApiApp() {
     res.json(info);
   });
 
-  // Cached VieNeu TTS endpoint for Lô Tô chants (1..90) — aggressively cached at Vercel Edge CDN!
+  // Cached VieNeu TTS endpoint for Lô Tô chants (1..90) with multi-variant phrases & rotating MCs — aggressively cached at Vercel Edge CDN!
   router.get('/tts/loto/:num', async (req: Request, res: Response) => {
     try {
       const num = parseInt(String(req.params.num || ''), 10);
@@ -95,7 +96,9 @@ export function createApiApp() {
         return;
       }
       const voice = typeof req.query.voice === 'string' ? req.query.voice : undefined;
-      const mp3 = await synthesizeVieNeuMp3(getLotoChant(num), voice);
+      const variant = parseInt(String(req.query.v ?? '0'), 10) || 0;
+      const seed = parseInt(String(req.query.seed ?? String(num + variant * 7)), 10) || num;
+      const mp3 = await synthesizeVieNeuMp3(getLotoChantVariant(num, variant), voice, seed);
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader(
         'Cache-Control',
@@ -119,8 +122,9 @@ export function createApiApp() {
       }
       const template = String(req.query.tpl || '').trim();
       const voice = typeof req.query.voice === 'string' ? req.query.voice : undefined;
+      const seed = parseInt(String(req.query.v ?? '0'), 10) || 0;
       const text = buildAnnouncementText(template, req.query as Record<string, unknown>);
-      const mp3 = await synthesizeVieNeuMp3(text, voice);
+      const mp3 = await synthesizeVieNeuMp3(text, voice, seed);
 
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
@@ -145,8 +149,12 @@ export function createApiApp() {
         res.status(404).json({ ok: false, error: 'Không tìm thấy câu thoại này.' });
         return;
       }
-      const voice = typeof req.query.voice === 'string' ? req.query.voice : undefined;
-      const mp3 = await synthesizeVieNeuMp3(text, voice);
+      const voice =
+        typeof req.query.voice === 'string' && req.query.voice.trim()
+          ? req.query.voice.trim()
+          : GAME_AUDIO_CUE_VOICES[cueId];
+      const seed = parseInt(String(req.query.v ?? '0'), 10) || cueId.length;
+      const mp3 = await synthesizeVieNeuMp3(text, voice, seed);
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader(
         'Cache-Control',

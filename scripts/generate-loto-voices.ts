@@ -5,6 +5,7 @@ import { LOTO_CHANTS } from '../shared/games.js';
 import {
   DEFAULT_VIENEU_VOICE,
   GAME_AUDIO_CUES,
+  GAME_AUDIO_CUE_VOICES,
   TET_VOICE_PRESETS,
   VIENEU_API_BASE,
   synthesizeVieNeuMp3,
@@ -27,6 +28,7 @@ const voiceId = (voiceArg || process.env.VIENEU_VOICE || DEFAULT_VIENEU_VOICE).t
 interface Job {
   label: string;
   text: string;
+  voice: string;
   outPath: string;
 }
 
@@ -72,13 +74,16 @@ async function main() {
     jobs.push({
       label: `Số ${String(num).padStart(2, '0')}`,
       text: LOTO_CHANTS[num],
+      voice: voiceId,
       outPath: path.join(lotoDir, `${num}.mp3`),
     });
   }
   for (const [cueId, text] of Object.entries(GAME_AUDIO_CUES)) {
+    const cueVoice = voiceArg ? voiceId : GAME_AUDIO_CUE_VOICES[cueId] || voiceId;
     jobs.push({
-      label: `Cue:${cueId}`,
+      label: `Cue:${cueId} (${cueVoice})`,
       text,
+      voice: cueVoice,
       outPath: path.join(cueDir, `${cueId}.mp3`),
     });
   }
@@ -110,7 +115,7 @@ async function main() {
     while (cursor < pendingJobs.length) {
       const idx = cursor++;
       const job = pendingJobs[idx];
-      const mp3 = await synthesizeWithRetry(job.text, voiceId);
+      const mp3 = await synthesizeWithRetry(job.text, job.voice);
       fs.writeFileSync(job.outPath, mp3);
       generated++;
       totalBytes += mp3.length;
