@@ -185,6 +185,8 @@ export interface BaiCaoEval {
 export interface BaiCaoPlayerHand {
   bet: number;
   cards: Card[];
+  /** Owner-only full 3 cards during `peeling` so the client can render tactile slide-to-peek Nặn Bài at 60fps (never sent to opponents or TV!) */
+  squeezeCards?: Card[];
   hiddenCount: number;
   peeledCount: number;
   ready: boolean;

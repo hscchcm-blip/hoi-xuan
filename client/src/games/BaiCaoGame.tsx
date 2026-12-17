@@ -20,6 +20,7 @@ import {
   speakGameCueGroup,
 } from '../lib/sound';
 import { PlayingCard } from '../components/PlayingCard';
+import { CardSqueezeDeck } from '../components/CardSqueezeDeck';
 import { PlayerAvatar } from '../components/PlayerAvatar';
 
 interface BaiCaoGameProps {
@@ -81,10 +82,10 @@ export const BaiCaoGame: React.FC<BaiCaoGameProps> = ({
     if (!res.ok && res.error) onNotify(res.error, true);
   };
 
-  const handlePeelNext = () => {
+  const handlePeelNext = (skipSound = false) => {
     if (!myHand || bc.phase !== 'peeling') return;
     if (myHand.peeledCount < 3) {
-      playCardFlip();
+      if (!skipSound) playCardFlip();
       runAction('baicao_peel', { count: myHand.peeledCount + 1 });
     }
   };
@@ -258,39 +259,59 @@ export const BaiCaoGame: React.FC<BaiCaoGameProps> = ({
             </div>
           )}
 
-          {/* Interactive "Nặn Bài" on the Crimson Lacquer Felt */}
+          {/* Interactive Stacked "Nặn Bài" on the Crimson Lacquer Felt */}
           {bc.phase === 'peeling' && myHand && (
             <div className="rounded-xl bg-black/20 border border-[#E4AE3B]/50 p-3.5 space-y-3">
-              <div className="text-center">
-                <h3 className="font-display text-base sm:text-lg font-bold text-[#FFFBF0]">
-                  Nặn Bài Của Bạn
-                </h3>
-                <p className="text-[11px] text-[#F5E2B3]/90">
-                  Chạm từng lá bài úp để nặn lấy hên!
-                </p>
-              </div>
+              {myHand.peeledCount < 3 &&
+              myHand.squeezeCards &&
+              myHand.squeezeCards.length >= 3 ? (
+                <>
+                  {myHand.cards.length > 0 && (
+                    <div className="flex items-center justify-center gap-2 pt-0.5">
+                      {myHand.cards.map((card) => (
+                        <PlayingCard key={card.id} card={card} size="sm" />
+                      ))}
+                    </div>
+                  )}
 
-              <div className="flex items-center justify-center gap-2.5 sm:gap-3.5 py-1">
-                {myHand.cards.map((card) => (
-                  <PlayingCard
-                    key={card.id}
-                    card={card}
-                    size="md"
-                    highlight={(myHand.evalInfo?.multiplier ?? 1) > 1}
+                  <CardSqueezeDeck
+                    remainingCards={myHand.squeezeCards.slice(myHand.peeledCount)}
+                    label={`Nặn lá ${myHand.peeledCount + 1}/3 — kéo lá úp ra từ từ!`}
+                    onRevealNext={() => handlePeelNext(true)}
+                    onRevealAll={handlePeelAll}
                   />
-                ))}
-                {Array.from({ length: myHand.hiddenCount }).map((_, idx) => (
-                  <PlayingCard
-                    key={`peel-${idx}`}
-                    faceDown
-                    size="md"
-                    onClick={handlePeelNext}
-                    interactiveHint={idx === 0 ? 'Chạm nặn' : 'Úp'}
-                  />
-                ))}
-              </div>
+                </>
+              ) : (
+                <>
+                  <div className="text-center">
+                    <h3 className="font-display text-base sm:text-lg font-bold text-[#FFFBF0]">
+                      Bài Của Bạn
+                    </h3>
+                  </div>
 
-              {myHand.evalInfo && (
+                  <div className="flex items-center justify-center gap-2.5 sm:gap-3.5 py-1">
+                    {myHand.cards.map((card) => (
+                      <PlayingCard
+                        key={card.id}
+                        card={card}
+                        size="md"
+                        highlight={(myHand.evalInfo?.multiplier ?? 1) > 1}
+                      />
+                    ))}
+                    {Array.from({ length: myHand.hiddenCount }).map((_, idx) => (
+                      <PlayingCard
+                        key={`peel-${idx}`}
+                        faceDown
+                        size="md"
+                        onClick={() => handlePeelNext(false)}
+                        interactiveHint={idx === 0 ? 'Chạm nặn' : 'Úp'}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {myHand.evalInfo && myHand.peeledCount >= 3 && (
                 <div className="text-center">
                   <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-sm font-extrabold num bg-[#E4AE3B] text-[#23140D]">
                     {myHand.evalInfo.multiplier > 1 && <Sparkles className="w-3.5 h-3.5" />}
@@ -299,40 +320,25 @@ export const BaiCaoGame: React.FC<BaiCaoGameProps> = ({
                 </div>
               )}
 
-              <div className="flex gap-2">
-                {myHand.peeledCount < 3 ? (
-                  <>
+              {myHand.peeledCount >= 3 && (
+                <div className="flex gap-2">
+                  {!myHand.ready ? (
                     <button
                       type="button"
-                      onClick={handlePeelNext}
-                      className="btn-gold flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold"
+                      onClick={() => runAction('baicao_ready')}
+                      className="btn-gold w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold"
                     >
-                      Nặn Lá Tiếp ({myHand.peeledCount}/3)
+                      <Check className="w-4 h-4" />
+                      Sẵn Sàng Lật Bài So Điểm!
                     </button>
-                    <button
-                      type="button"
-                      onClick={handlePeelAll}
-                      className="bg-white/15 hover:bg-white/25 text-[#FFFBF0] border border-white/25 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold"
-                    >
-                      Mở hết
-                    </button>
-                  </>
-                ) : !myHand.ready ? (
-                  <button
-                    type="button"
-                    onClick={() => runAction('baicao_ready')}
-                    className="btn-gold w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold"
-                  >
-                    <Check className="w-4 h-4" />
-                    Sẵn Sàng Lật Bài So Điểm!
-                  </button>
-                ) : (
-                  <div className="w-full py-1.5 text-center text-xs font-bold text-[#F5E2B3] flex items-center justify-center gap-1">
-                    <Check className="w-4 h-4 text-[#E4AE3B]" />
-                    Đã sẵn sàng — chờ cả bàn lật bài!
-                  </div>
-                )}
-              </div>
+                  ) : (
+                    <div className="w-full py-1.5 text-center text-xs font-bold text-[#F5E2B3] flex items-center justify-center gap-1">
+                      <Check className="w-4 h-4 text-[#E4AE3B]" />
+                      Đã sẵn sàng — chờ cả bàn lật bài!
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

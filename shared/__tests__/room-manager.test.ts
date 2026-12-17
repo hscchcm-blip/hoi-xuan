@@ -119,12 +119,17 @@ test('Serverless RoomEngine + Store end-to-end across all 4 Tet games preserves 
   }
   await assertZeroSum(store, 'TET8', 'Xì Dách');
 
-  // 5. Bài Cào 3 Cây (Cào Rùa / Pot mode) + Peel secrecy
+  // 5. Bài Cào 3 Cây (Cào Rùa / Pot mode) + Peel & Nặn Bài secrecy
   await act(hostId, 'select_game', { game: 'baicao' });
   await act(hostId, 'baicao_config', { mode: 'pot', ante: 25 });
   const afterBcDeal = await act(hostId, 'baicao_deal');
-  assert.equal(buildPublicState(afterBcDeal, p2Id).baicao.hands[p2Id].cards.length, 0);
-  assert.equal(buildPublicState(afterBcDeal, p2Id).baicao.hands[p2Id].hiddenCount, 3);
+  const bcForP2 = buildPublicState(afterBcDeal, p2Id).baicao;
+  const bcForTv = buildPublicState(afterBcDeal, null).baicao;
+  assert.equal(bcForP2.hands[p2Id].cards.length, 0);
+  assert.equal(bcForP2.hands[p2Id].squeezeCards?.length, 3);
+  assert.equal(bcForP2.hands[p3Id].squeezeCards, undefined);
+  assert.equal(bcForTv.hands[p2Id].squeezeCards, undefined);
+  assert.equal(bcForP2.hands[p2Id].hiddenCount, 3);
 
   const afterPeel = await act(p2Id, 'baicao_peel', { count: 2 });
   assert.equal(buildPublicState(afterPeel, p2Id).baicao.hands[p2Id].cards.length, 2);

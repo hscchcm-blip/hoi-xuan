@@ -591,6 +591,11 @@ export function playCardFlip() {
   tone(540, 0.05, 'triangle', 0.045, 0.025);
 }
 
+export function playCardSlide() {
+  tone(260, 0.045, 'sine', 0.045);
+  tone(330, 0.04, 'triangle', 0.03, 0.015);
+}
+
 export function playBowlShake() {
   const offsets = [0, 0.11, 0.22, 0.34, 0.45, 0.58, 0.72, 0.85, 0.98];
   offsets.forEach((d, idx) => {

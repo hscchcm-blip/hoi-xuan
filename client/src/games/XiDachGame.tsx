@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Crown,
   Hand,
@@ -11,6 +11,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import type { RoomPublicState } from '@shared/types';
+import { evaluateXiDachHand } from '@shared/games';
 import { formatPoints, formatVnd } from '@shared/ledger';
 import { emitRoomAction } from '../lib/api';
 import {
@@ -21,6 +22,7 @@ import {
   speakGameCueGroup,
 } from '../lib/sound';
 import { PlayingCard } from '../components/PlayingCard';
+import { CardSqueezeDeck } from '../components/CardSqueezeDeck';
 import { PlayerAvatar } from '../components/PlayerAvatar';
 
 interface XiDachGameProps {
@@ -30,6 +32,16 @@ interface XiDachGameProps {
 }
 
 const BET_PRESETS = [0, 5, 10, 20, 50, 100];
+const SQUEEZE_PREF_KEY = 'hoixuan_xidach_squeeze';
+
+function readSqueezePref(): boolean {
+  try {
+    const raw = localStorage.getItem(SQUEEZE_PREF_KEY);
+    return raw === null ? true : raw === '1';
+  } catch {
+    return true;
+  }
+}
 
 export const XiDachGame: React.FC<XiDachGameProps> = ({
   room,
@@ -43,19 +55,82 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
   const dealer = room.players.find((p) => p.id === room.dealerId);
   const myHand = xd.hands[myPlayerId];
 
+  const [squeezeMode, setSqueezeMode] = useState<boolean>(readSqueezePref);
+  const [myRevealedCount, setMyRevealedCount] = useState<number>(0);
+  const [dealerRevealedCount, setDealerRevealedCount] = useState<number>(0);
+
   const prevPhaseRef = useRef(xd.phase);
   const announcedNguLinhRef = useRef(false);
 
-  useEffect(() => {
-    if (xd.phase === 'betting') announcedNguLinhRef.current = false;
-  }, [xd.phase, xd.roundNumber]);
+  const toggleSqueezeMode = () => {
+    setSqueezeMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SQUEEZE_PREF_KEY, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
-    if (!announcedNguLinhRef.current && myHand?.evalInfo?.category === 'ngu_linh') {
+    if (xd.phase === 'betting') {
+      announcedNguLinhRef.current = false;
+      setMyRevealedCount(0);
+      setDealerRevealedCount(0);
+    }
+  }, [xd.phase, xd.roundNumber]);
+
+  const effectiveMyRevealed =
+    !myHand
+      ? 0
+      : !squeezeMode || xd.phase === 'settled' || Boolean(myHand.outcome)
+        ? myHand.cards.length
+        : Math.min(myRevealedCount, myHand.cards.length);
+
+  const myUnpeeledCards = myHand ? myHand.cards.slice(effectiveMyRevealed) : [];
+  const myVisibleCards = myHand ? myHand.cards.slice(0, effectiveMyRevealed) : [];
+  const myIsSqueezing = myUnpeeledCards.length > 0;
+
+  const effectiveDealerRevealed =
+    !isDealer || !squeezeMode || xd.phase === 'settled' || xd.dealerRevealed
+      ? xd.dealerCards.length
+      : Math.min(dealerRevealedCount, xd.dealerCards.length);
+
+  const dealerUnpeeledCards = isDealer
+    ? xd.dealerCards.slice(effectiveDealerRevealed)
+    : [];
+  const dealerVisibleCards = isDealer
+    ? xd.dealerCards.slice(0, effectiveDealerRevealed)
+    : xd.dealerCards;
+  const dealerIsSqueezing = isDealer && dealerUnpeeledCards.length > 0;
+
+  // Partial score while squeezing so we never spoil newly drawn cards before peeling!
+  const displayedMyEval =
+    myIsSqueezing
+      ? myVisibleCards.length >= 2
+        ? evaluateXiDachHand(myVisibleCards, false)
+        : undefined
+      : myHand?.evalInfo;
+
+  const displayedDealerEval =
+    dealerIsSqueezing
+      ? dealerVisibleCards.length >= 2
+        ? evaluateXiDachHand(dealerVisibleCards, true)
+        : undefined
+      : xd.dealerEval;
+
+  useEffect(() => {
+    if (
+      !announcedNguLinhRef.current &&
+      !myIsSqueezing &&
+      myHand?.evalInfo?.category === 'ngu_linh'
+    ) {
       announcedNguLinhRef.current = true;
       speakGameCueGroup('xidach-ngulinh', xd.roundNumber);
     }
-  }, [myHand?.evalInfo?.category, xd.roundNumber]);
+  }, [myHand?.evalInfo?.category, myIsSqueezing, xd.roundNumber]);
 
   useEffect(() => {
     if (prevPhaseRef.current !== xd.phase) {
@@ -114,6 +189,7 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
   const dealerCanCheck =
     xd.phase === 'dealer_turn' &&
     isDealer &&
+    !dealerIsSqueezing &&
     (xd.dealerEval?.score ?? 0) >= 15 &&
     xd.dealerEval?.category !== 'quac' &&
     xd.dealerEval?.category !== 'quac_nang';
@@ -124,24 +200,38 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
       <div className="space-y-3 ls-sticky">
         <div className="tet-felt p-3.5 sm:p-5 space-y-3.5">
           {/* Header Row on Felt */}
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="font-display text-lg sm:text-xl font-bold text-[#FFFBF0]">
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-lg sm:text-xl font-bold text-[#FFFBF0] whitespace-nowrap">
                 Xì Dách · Ván {xd.roundNumber}
               </h2>
-              <p className="text-[11px] text-[#F5E2B3]/90 ls-compact-hide">
-                Xì Bàng / Xì Dách / Ngũ Linh x2 · Con ≥ 16đ, Cái ≥ 15đ
-              </p>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={toggleSqueezeMode}
+                  className={`px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold border transition-colors ${
+                    squeezeMode
+                      ? 'bg-[#E4AE3B] text-[#23140D] border-[#FFFBF0]'
+                      : 'bg-black/25 text-[#F5E2B3] border-white/25'
+                  }`}
+                  title="Bật chế độ kéo từng lá bài chồng lên nhau để nặn từ từ giống ngoài đời"
+                >
+                  {squeezeMode ? 'Nặn bài: Bật' : 'Mở thẳng'}
+                </button>
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#FFFBF0]/18 text-[#FFFBF0] border border-[#E4AE3B]/50">
+                  {xd.phase === 'betting'
+                    ? 'Đặt cược'
+                    : xd.phase === 'players_turn'
+                      ? 'Lượt nhà con'
+                      : xd.phase === 'dealer_turn'
+                        ? 'Lượt Nhà Cái'
+                        : 'Đã khui bài'}
+                </span>
+              </div>
             </div>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#FFFBF0]/18 text-[#FFFBF0] border border-[#E4AE3B]/50 shrink-0">
-              {xd.phase === 'betting'
-                ? 'Đặt cược'
-                : xd.phase === 'players_turn'
-                  ? 'Lượt nhà con'
-                  : xd.phase === 'dealer_turn'
-                    ? 'Lượt Nhà Cái'
-                    : 'Đã khui bài'}
-            </span>
+            <p className="text-[11px] text-[#F5E2B3]/90 ls-compact-hide">
+              Xì Bàng / Xì Dách / Ngũ Linh x2 · Con ≥ 16đ, Cái ≥ 15đ
+            </p>
           </div>
 
           {/* Dealer Hand Zone */}
@@ -163,27 +253,52 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
                   {isDealer ? ' (Bạn)' : ''}
                 </span>
               </div>
-              {xd.dealerEval && (
+              {displayedDealerEval ? (
                 <span
                   className={`text-xs font-extrabold px-2.5 py-0.5 rounded-full num shrink-0 ${
-                    xd.dealerEval.category === 'quac' ||
-                    xd.dealerEval.category === 'quac_nang'
+                    displayedDealerEval.category === 'quac' ||
+                    displayedDealerEval.category === 'quac_nang'
                       ? 'bg-[#B8221A] text-[#FFFBF0] border border-white/30'
                       : 'bg-[#E4AE3B] text-[#23140D]'
                   }`}
                 >
-                  {xd.dealerEval.label}
+                  {displayedDealerEval.label}
+                  {dealerIsSqueezing ? ' + ?' : ''}
                 </span>
-              )}
+              ) : dealerIsSqueezing ? (
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-black/30 text-[#E4AE3B] border border-[#E4AE3B]/50 shrink-0">
+                  Đang nặn bài...
+                </span>
+              ) : null}
             </div>
 
             {xd.phase === 'betting' ? (
               <p className="text-xs text-[#F5E2B3]/85 py-1">
                 Chờ các nhà con chọn mức cược xong rồi Nhà Cái bấm Chia Bài.
               </p>
+            ) : dealerIsSqueezing ? (
+              <div className="space-y-2">
+                {dealerVisibleCards.length > 0 && (
+                  <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                    {dealerVisibleCards.map((card) => (
+                      <PlayingCard key={card.id} card={card} size="sm" />
+                    ))}
+                  </div>
+                )}
+                <CardSqueezeDeck
+                  remainingCards={dealerUnpeeledCards}
+                  label={
+                    dealerVisibleCards.length < 2
+                      ? `Nhà Cái nặn bài mở màn (${dealerVisibleCards.length + 1}/2)`
+                      : `Nhà Cái nặn lá vừa rút (#${dealerVisibleCards.length + 1})`
+                  }
+                  onRevealNext={() => setDealerRevealedCount((c) => c + 1)}
+                  onRevealAll={() => setDealerRevealedCount(xd.dealerCards.length)}
+                />
+              </div>
             ) : (
               <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                {xd.dealerCards.map((card) => (
+                {dealerVisibleCards.map((card) => (
                   <PlayingCard key={card.id} card={card} size="sm" />
                 ))}
                 {Array.from({ length: xd.dealerHiddenCount }).map((_, idx) => (
@@ -217,13 +332,13 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
                   </button>
                 )}
 
-                {xd.phase === 'dealer_turn' && (
+                {xd.phase === 'dealer_turn' && !dealerIsSqueezing && (
                   <>
                     <button
                       type="button"
                       disabled={xd.dealerCards.length >= 5}
                       onClick={() => {
-                        playCardFlip();
+                        if (!squeezeMode) playCardFlip();
                         runAction('xidach_dealer_hit');
                       }}
                       className="btn-indigo flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold"
@@ -298,34 +413,61 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
                 </p>
               ) : (
                 <>
-                  <div className="flex items-center justify-center gap-2 flex-wrap py-1">
-                    {myHand.cards.map((card) => (
-                      <PlayingCard
-                        key={card.id}
-                        card={card}
-                        size="md"
-                        highlight={
-                          myHand.outcome === 'win' ||
-                          (myHand.evalInfo?.multiplier ?? 1) > 1
+                  {myIsSqueezing ? (
+                    <div className="space-y-2">
+                      {myVisibleCards.length > 0 && (
+                        <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                          {myVisibleCards.map((card) => (
+                            <PlayingCard key={card.id} card={card} size="sm" />
+                          ))}
+                        </div>
+                      )}
+                      <CardSqueezeDeck
+                        remainingCards={myUnpeeledCards}
+                        label={
+                          myVisibleCards.length < 2
+                            ? `Nặn bài mở màn (${myVisibleCards.length + 1}/2) — kéo từ từ ra!`
+                            : `Nặn lá vừa rút (#${myVisibleCards.length + 1})!`
                         }
+                        onRevealNext={() => setMyRevealedCount((c) => c + 1)}
+                        onRevealAll={() => setMyRevealedCount(myHand.cards.length)}
                       />
-                    ))}
-                  </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-center gap-2 flex-wrap py-1">
+                      {myVisibleCards.map((card) => (
+                        <PlayingCard
+                          key={card.id}
+                          card={card}
+                          size="md"
+                          highlight={
+                            myHand.outcome === 'win' ||
+                            (myHand.evalInfo?.multiplier ?? 1) > 1
+                          }
+                        />
+                      ))}
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center justify-center gap-2">
-                    {myHand.evalInfo && (
+                    {displayedMyEval ? (
                       <span
                         className={`px-3 py-0.5 rounded-full text-xs sm:text-sm font-extrabold num ${
-                          myHand.evalInfo.category === 'quac' ||
-                          myHand.evalInfo.category === 'quac_nang'
+                          displayedMyEval.category === 'quac' ||
+                          displayedMyEval.category === 'quac_nang'
                             ? 'bg-[#B8221A] text-[#FFFBF0] border border-white/30'
                             : 'bg-[#E4AE3B] text-[#23140D]'
                         }`}
                       >
-                        {myHand.evalInfo.label}
+                        {displayedMyEval.label}
+                        {myIsSqueezing ? ' · Đang nặn...' : ''}
                       </span>
-                    )}
-                    {myHand.outcome && (
+                    ) : myIsSqueezing ? (
+                      <span className="px-3 py-0.5 rounded-full text-xs font-bold bg-black/30 text-[#E4AE3B] border border-[#E4AE3B]/50">
+                        Hồi hộp quá — kéo nhẹ lá úp để soi bài!
+                      </span>
+                    ) : null}
+                    {!myIsSqueezing && myHand.outcome && (
                       <span
                         className={`px-3 py-0.5 rounded-full text-xs sm:text-sm font-extrabold num ${
                           myHand.outcome === 'win'
@@ -344,7 +486,7 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
                     )}
                   </div>
 
-                  {myHand.reason && (
+                  {!myIsSqueezing && myHand.reason && (
                     <p className="text-[11px] text-center text-[#F5E2B3]">
                       {myHand.reason}
                     </p>
@@ -352,6 +494,7 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
 
                   {xd.phase === 'players_turn' &&
                     myHand.status === 'playing' &&
+                    !myIsSqueezing &&
                     myHand.evalInfo?.category === 'non' && (
                       <div className="flex items-center justify-center gap-1 text-[11px] font-semibold text-[#F5E2B3]">
                         <AlertTriangle className="w-3.5 h-3.5 text-[#E4AE3B]" />
@@ -359,37 +502,41 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
                       </div>
                     )}
 
-                  {xd.phase === 'players_turn' && myHand.status === 'playing' && (
-                    <div className="grid grid-cols-2 gap-2 pt-0.5">
-                      <button
-                        type="button"
-                        disabled={myHand.cards.length >= 5}
-                        onClick={() => {
-                          playCardFlip();
-                          runAction('xidach_hit');
-                        }}
-                        className="btn-gold inline-flex items-center justify-center gap-1.5 py-3 rounded-xl text-xs sm:text-sm font-extrabold"
-                      >
-                        <PlusSquare className="w-4 h-4" />
-                        Rút Bài ({myHand.cards.length}/5)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => runAction('xidach_stand')}
-                        className="btn-indigo inline-flex items-center justify-center gap-1.5 py-3 rounded-xl text-xs sm:text-sm font-bold"
-                      >
-                        <Hand className="w-4 h-4" />
-                        Dằn Bài
-                      </button>
-                    </div>
-                  )}
+                  {xd.phase === 'players_turn' &&
+                    myHand.status === 'playing' &&
+                    !myIsSqueezing && (
+                      <div className="grid grid-cols-2 gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          disabled={myHand.cards.length >= 5}
+                          onClick={() => {
+                            if (!squeezeMode) playCardFlip();
+                            runAction('xidach_hit');
+                          }}
+                          className="btn-gold inline-flex items-center justify-center gap-1.5 py-3 rounded-xl text-xs sm:text-sm font-extrabold"
+                        >
+                          <PlusSquare className="w-4 h-4" />
+                          Rút Bài ({myHand.cards.length}/5)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => runAction('xidach_stand')}
+                          className="btn-indigo inline-flex items-center justify-center gap-1.5 py-3 rounded-xl text-xs sm:text-sm font-bold"
+                        >
+                          <Hand className="w-4 h-4" />
+                          Dằn Bài
+                        </button>
+                      </div>
+                    )}
 
-                  {xd.phase === 'players_turn' && myHand.status !== 'playing' && (
-                    <div className="text-center text-xs font-semibold text-[#F5E2B3] flex items-center justify-center gap-1">
-                      <Check className="w-4 h-4 text-[#E4AE3B]" />
-                      Đã chốt bài — chờ Nhà Cái xét!
-                    </div>
-                  )}
+                  {xd.phase === 'players_turn' &&
+                    myHand.status !== 'playing' &&
+                    !myIsSqueezing && (
+                      <div className="text-center text-xs font-semibold text-[#F5E2B3] flex items-center justify-center gap-1">
+                        <Check className="w-4 h-4 text-[#E4AE3B]" />
+                        Đã chốt bài — chờ Nhà Cái xét!
+                      </div>
+                    )}
                 </>
               )}
             </div>

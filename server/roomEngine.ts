@@ -1615,6 +1615,7 @@ export function buildPublicState(
     sanitizedBaiCaoHands[pid] = {
       bet: h.bet,
       cards: visibleCards,
+      squeezeCards: !isRevealed && isOwner ? h.cards : undefined,
       hiddenCount,
       peeledCount: h.peeledCount,
       ready: h.ready,

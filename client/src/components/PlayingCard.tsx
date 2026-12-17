@@ -1,7 +1,7 @@
 import React from 'react';
 import type { Card, Suit } from '@shared/types';
 
-function SuitIcon({ suit, className }: { suit: Suit; className?: string }) {
+export function SuitIcon({ suit, className }: { suit: Suit; className?: string }) {
   switch (suit) {
     case 'hearts':
       return (
