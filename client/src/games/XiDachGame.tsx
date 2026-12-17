@@ -15,9 +15,15 @@ import { evaluateXiDachHand } from '@shared/games';
 import { formatPoints, formatVnd } from '@shared/ledger';
 import { emitRoomAction } from '../lib/api';
 import {
+  playBigHandFanfare,
+  playCardBust,
+  playCardFan,
   playCardFlip,
+  playCardShuffle,
+  playCardSlap,
   playChipTap,
   playWinFanfare,
+  preloadCardSfx,
   speakAnnouncement,
   speakGameCueGroup,
 } from '../lib/sound';
@@ -61,6 +67,12 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
 
   const prevPhaseRef = useRef(xd.phase);
   const announcedNguLinhRef = useRef(false);
+  const lastMySfxKeyRef = useRef<string>('');
+  const lastDealerSfxKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    preloadCardSfx();
+  }, []);
 
   const toggleSqueezeMode = () => {
     setSqueezeMode((prev) => {
@@ -77,6 +89,8 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
   useEffect(() => {
     if (xd.phase === 'betting') {
       announcedNguLinhRef.current = false;
+      lastMySfxKeyRef.current = '';
+      lastDealerSfxKeyRef.current = '';
       setMyRevealedCount(0);
       setDealerRevealedCount(0);
     }
@@ -132,17 +146,50 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
     }
   }, [myHand?.evalInfo?.category, myIsSqueezing, xd.roundNumber]);
 
+  // Trigger celebratory or funny Quắc SFX the moment player finishes squeezing a hand!
+  useEffect(() => {
+    if (!myHand || myIsSqueezing || !myHand.evalInfo || xd.phase === 'betting') return;
+    const key = `${xd.roundNumber}-${myHand.cards.length}-${myHand.evalInfo.category}`;
+    if (lastMySfxKeyRef.current === key) return;
+    lastMySfxKeyRef.current = key;
+    const cat = myHand.evalInfo.category;
+    if (cat === 'xi_bang' || cat === 'xi_dach' || cat === 'ngu_linh') {
+      playBigHandFanfare();
+    } else if (cat === 'quac' || cat === 'quac_nang') {
+      playCardBust();
+    }
+  }, [myHand, myIsSqueezing, xd.phase, xd.roundNumber]);
+
+  useEffect(() => {
+    if (!isDealer || dealerIsSqueezing || !xd.dealerEval || xd.phase === 'betting') return;
+    const key = `${xd.roundNumber}-${xd.dealerCards.length}-${xd.dealerEval.category}`;
+    if (lastDealerSfxKeyRef.current === key) return;
+    lastDealerSfxKeyRef.current = key;
+    const cat = xd.dealerEval.category;
+    if (cat === 'xi_bang' || cat === 'xi_dach' || cat === 'ngu_linh') {
+      playBigHandFanfare();
+    } else if (cat === 'quac' || cat === 'quac_nang') {
+      playCardBust();
+    }
+  }, [isDealer, dealerIsSqueezing, xd.dealerEval, xd.dealerCards.length, xd.phase, xd.roundNumber]);
+
   useEffect(() => {
     if (prevPhaseRef.current !== xd.phase) {
       if (xd.phase === 'players_turn') {
-        playCardFlip();
+        playCardShuffle();
         const hasInstant = Object.values(xd.hands).some((h) => h.status === 'instant');
         speakGameCueGroup(hasInstant ? 'xidach-instant' : 'xidach-deal', xd.roundNumber);
       }
       if (xd.phase === 'settled') {
         const myWin = myHand?.outcome === 'win';
-        if (myWin) playWinFanfare();
-        else playCardFlip();
+        const myLost = myHand?.outcome === 'lose';
+        if (myWin && (myHand?.evalInfo?.multiplier ?? 1) > 1) playBigHandFanfare();
+        else if (myWin) playWinFanfare();
+        else if (myLost && (myHand?.evalInfo?.category === 'quac' || myHand?.evalInfo?.category === 'quac_nang')) {
+          playCardBust();
+        } else {
+          playCardFan();
+        }
 
         const busted =
           xd.dealerEval?.category === 'quac' ||
@@ -577,7 +624,10 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => runAction('xidach_stand')}
+                          onClick={() => {
+                            playCardSlap();
+                            runAction('xidach_stand');
+                          }}
                           className="btn-indigo inline-flex items-center justify-center gap-1.5 py-3 rounded-xl text-xs sm:text-sm font-bold"
                         >
                           <Hand className="w-4 h-4" />

@@ -603,8 +603,106 @@ export async function previewSelectedVoice() {
 }
 
 /* =========================================================
- * TACTILE WEB AUDIO SOUND EFFECTS (soft, warm acoustic tones)
+ * REAL RECORDED CC0 CASINO SFX (Kenney.nl) + TACTILE WEB AUDIO
  * ========================================================= */
+
+const sfxBufferCache = new Map<string, AudioBuffer>();
+const sfxLoadingPromises = new Map<string, Promise<AudioBuffer | null>>();
+let sfxStepCounter = 0;
+
+async function loadSfxBuffer(name: string): Promise<AudioBuffer | null> {
+  const ctx = getCtx();
+  if (!ctx) return null;
+  const cached = sfxBufferCache.get(name);
+  if (cached) return cached;
+  const inflight = sfxLoadingPromises.get(name);
+  if (inflight) return inflight;
+
+  const p = (async () => {
+    try {
+      const res = await fetch(`/audio/sfx/${name}.mp3`);
+      if (!res.ok) return null;
+      const arr = await res.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arr);
+      sfxBufferCache.set(name, decoded);
+      return decoded;
+    } catch {
+      return null;
+    } finally {
+      sfxLoadingPromises.delete(name);
+    }
+  })();
+
+  sfxLoadingPromises.set(name, p);
+  return p;
+}
+
+function playDecodedSfx(
+  names: string[],
+  opts: { gain?: number; delaySec?: number; pitchJitter?: number } = {}
+): boolean {
+  const ctx = getCtx();
+  if (!ctx || muted || names.length === 0) return false;
+
+  const pick = names[sfxStepCounter++ % names.length];
+  const gainVal = opts.gain ?? 0.62;
+  const delaySec = opts.delaySec ?? 0;
+  const jitter = opts.pitchJitter ?? 0.04;
+
+  const fire = (buffer: AudioBuffer) => {
+    if (muted) return;
+    try {
+      const src = ctx.createBufferSource();
+      const gainNode = ctx.createGain();
+      src.buffer = buffer;
+      src.playbackRate.value = 1 + (Math.random() * 2 - 1) * jitter;
+      gainNode.gain.setValueAtTime(gainVal, ctx.currentTime + delaySec);
+      src.connect(gainNode);
+      gainNode.connect(ctx.destination);
+      src.start(ctx.currentTime + delaySec);
+    } catch {
+      // ignore audio context edge cases
+    }
+  };
+
+  const cached = sfxBufferCache.get(pick);
+  if (cached) {
+    fire(cached);
+    return true;
+  }
+
+  // Lazy-decode on first play and trigger immediately once ready
+  loadSfxBuffer(pick).then((buf) => {
+    if (buf) fire(buf);
+  });
+  return false;
+}
+
+/** Pre-decodes lightweight real card/chip/dice SFX (~215 KB total) so taps have <5ms latency */
+export function preloadCardSfx() {
+  if (muted || typeof window === 'undefined') return;
+  const list = [
+    'card-shuffle',
+    'card-fan-1',
+    'card-fan-2',
+    'card-slide-1',
+    'card-slide-2',
+    'card-slide-3',
+    'card-place-1',
+    'card-place-2',
+    'card-place-3',
+    'card-shove-1',
+    'chip-lay-1',
+    'chip-lay-2',
+    'chips-collide-1',
+    'chips-stack-1',
+    'dice-shake-1',
+    'dice-throw-1',
+  ];
+  for (const name of list) {
+    void loadSfxBuffer(name);
+  }
+}
 
 function tone(
   freq: number,
@@ -629,33 +727,95 @@ function tone(
   osc.stop(now + durationSec + 0.02);
 }
 
+/** Crisp real ceramic/casino chip clink when placing bets */
 export function playChipTap() {
-  tone(780, 0.055, 'triangle', 0.09);
-  tone(1180, 0.04, 'sine', 0.05, 0.015);
-}
-
-export function playCardFlip() {
-  tone(360, 0.06, 'sine', 0.07);
-  tone(540, 0.05, 'triangle', 0.045, 0.025);
-}
-
-export function playCardSlide() {
-  tone(260, 0.045, 'sine', 0.045);
-  tone(330, 0.04, 'triangle', 0.03, 0.015);
-}
-
-export function playBowlShake() {
-  const offsets = [0, 0.11, 0.22, 0.34, 0.45, 0.58, 0.72, 0.85, 0.98];
-  offsets.forEach((d, idx) => {
-    const base = idx % 2 === 0 ? 310 : 420;
-    tone(base + (idx % 3) * 45, 0.07, 'triangle', 0.1, d);
+  playDecodedSfx(['chip-lay-1', 'chip-lay-2', 'chips-collide-1', 'chips-stack-1'], {
+    gain: 0.55,
+    pitchJitter: 0.06,
   });
 }
 
+/** Real crisp paper card placement/flip snap */
+export function playCardFlip() {
+  playDecodedSfx(['card-place-1', 'card-place-2', 'card-place-3'], {
+    gain: 0.65,
+    pitchJitter: 0.05,
+  });
+}
+
+/** Real smooth paper friction slide when starting Nặn Bài or Hé Bát */
+export function playCardSlide() {
+  playDecodedSfx(['card-slide-1', 'card-slide-2', 'card-slide-3'], {
+    gain: 0.52,
+    pitchJitter: 0.05,
+  });
+}
+
+/** Authentic paper riffle shuffle + deal when starting a new Xì Dách or Bài Cào hand */
+export function playCardShuffle() {
+  playDecodedSfx(['card-shuffle'], { gain: 0.65, pitchJitter: 0.02 });
+  playDecodedSfx(['card-slide-1', 'card-slide-2'], { gain: 0.45, delaySec: 0.38 });
+  playDecodedSfx(['card-place-1', 'card-place-2'], { gain: 0.45, delaySec: 0.54 });
+}
+
+/** Firm card tuck/shove when standing (Dằn bài) or clicking ready/reveal all */
+export function playCardSlap() {
+  playDecodedSfx(['card-shove-1'], { gain: 0.6, pitchJitter: 0.04 });
+}
+
+/** Dramatic card fan spread when revealing the whole table (Khui bài / Lật bài) */
+export function playCardFan() {
+  playDecodedSfx(['card-fan-1', 'card-fan-2'], { gain: 0.65, pitchJitter: 0.03 });
+}
+
+/** Playful descending "womp-womp" sting when busting (Quắc >21) or hitting 0 nút (Bù) */
+export function playCardBust() {
+  const ctx = getCtx();
+  if (!ctx) return;
+  const notes = [
+    { start: 311, end: 294, delay: 0, dur: 0.16 },
+    { start: 277, end: 262, delay: 0.17, dur: 0.16 },
+    { start: 247, end: 185, delay: 0.34, dur: 0.36 },
+  ];
+  for (const n of notes) {
+    const now = ctx.currentTime + n.delay;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(n.start, now);
+    osc.frequency.exponentialRampToValueAtTime(n.end, now + n.dur);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.065, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + n.dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + n.dur + 0.02);
+  }
+}
+
+/** Celebratory Tết pentatonic chime + fanfare when hitting Xì Bàng / Xì Dách / Ngũ Linh / Sáp / Ba Tây */
+export function playBigHandFanfare() {
+  playCardFan();
+  const notes = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
+  notes.forEach((n, idx) => {
+    tone(n, 0.34, 'triangle', 0.12, 0.05 + idx * 0.065);
+  });
+  tone(1046.5, 0.55, 'sine', 0.09, 0.45);
+}
+
+/** Real dice shaking in ceramic bowl for Bầu Cua */
+export function playBowlShake() {
+  playDecodedSfx(['dice-shake-1'], { gain: 0.7, delaySec: 0, pitchJitter: 0.03 });
+  playDecodedSfx(['dice-shake-1'], { gain: 0.65, delaySec: 0.52, pitchJitter: 0.06 });
+}
+
+/** Real dice drop + warm celebratory chord when opening Bầu Cua bowl */
 export function playBowlReveal() {
-  tone(523.25, 0.35, 'triangle', 0.12, 0);
-  tone(659.25, 0.35, 'triangle', 0.1, 0.07);
-  tone(783.99, 0.45, 'sine', 0.12, 0.14);
+  playDecodedSfx(['dice-throw-1'], { gain: 0.68, pitchJitter: 0.04 });
+  tone(523.25, 0.35, 'triangle', 0.1, 0.08);
+  tone(659.25, 0.35, 'triangle', 0.09, 0.14);
+  tone(783.99, 0.45, 'sine', 0.1, 0.21);
 }
 
 export function playLotoBall() {

@@ -11,8 +11,11 @@ import {
   isSoundMuted,
   playBowlReveal,
   playBowlShake,
+  playCardFan,
+  playCardShuffle,
   playLotoBall,
   playWinFanfare,
+  preloadCardSfx,
   setLotoBgmEnabled,
   setSoundMuted,
   speakAnnouncement,
@@ -46,6 +49,7 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
 
   useEffect(() => {
     applyDefaultAudioForRole('tv');
+    preloadCardSfx();
     setBgmOn(isLotoBgmEnabled());
     fetchServerInfo().then((d) => {
       if (d) setNetInfo(d);
@@ -183,9 +187,11 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
     }
     if (room.activeGame === 'xidach' && prevXiDachPhase.current !== room.xidach.phase) {
       if (room.xidach.phase === 'players_turn') {
+        playCardShuffle();
         speakGameCueGroup('xidach-deal', room.xidach.roundNumber);
       }
       if (room.xidach.phase === 'settled') {
+        playCardFan();
         const dealerName = room.players.find((p) => p.id === room.dealerId)?.name ?? 'Nhà Cái';
         const busted =
           room.xidach.dealerEval?.category === 'quac' ||
@@ -211,9 +217,11 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
     }
     if (room.activeGame === 'baicao' && prevBaiCaoPhase.current !== room.baicao.phase) {
       if (room.baicao.phase === 'peeling') {
+        playCardShuffle();
         speakGameCueGroup('baicao-deal', room.baicao.roundNumber);
       }
       if (room.baicao.phase === 'revealed') {
+        playCardFan();
         let topName = '';
         let topLabel = '';
         let topPayout = 0;

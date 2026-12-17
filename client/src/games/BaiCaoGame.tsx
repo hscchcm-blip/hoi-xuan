@@ -13,9 +13,15 @@ import type { BaiCaoMode, RoomPublicState } from '@shared/types';
 import { formatPoints, formatVnd } from '@shared/ledger';
 import { emitRoomAction } from '../lib/api';
 import {
+  playBigHandFanfare,
+  playCardBust,
+  playCardFan,
   playCardFlip,
+  playCardShuffle,
+  playCardSlap,
   playChipTap,
   playWinFanfare,
+  preloadCardSfx,
   speakAnnouncement,
   speakGameCueGroup,
 } from '../lib/sound';
@@ -46,15 +52,47 @@ export const BaiCaoGame: React.FC<BaiCaoGameProps> = ({
   const myHand = bc.hands[myPlayerId];
 
   const prevPhaseRef = useRef(bc.phase);
+  const lastPeelSfxRoundRef = useRef<number>(0);
+
+  useEffect(() => {
+    preloadCardSfx();
+  }, []);
+
+  // Trigger dramatic SFX right when player finishes peeling all 3 cards!
+  useEffect(() => {
+    if (
+      bc.phase !== 'peeling' ||
+      !myHand ||
+      myHand.peeledCount < 3 ||
+      !myHand.evalInfo ||
+      lastPeelSfxRoundRef.current === bc.roundNumber
+    ) {
+      return;
+    }
+    lastPeelSfxRoundRef.current = bc.roundNumber;
+    if (myHand.evalInfo.category === 'sap' || myHand.evalInfo.category === 'ba_tay') {
+      playBigHandFanfare();
+    } else if (myHand.evalInfo.points === 9) {
+      playWinFanfare();
+    } else if (myHand.evalInfo.points === 0) {
+      playCardBust();
+    }
+  }, [bc.phase, bc.roundNumber, myHand]);
+
   useEffect(() => {
     if (prevPhaseRef.current !== bc.phase) {
       if (bc.phase === 'peeling') {
-        playCardFlip();
+        playCardShuffle();
         speakGameCueGroup('baicao-deal', bc.roundNumber);
       }
       if (bc.phase === 'revealed') {
-        if (myHand?.outcome === 'win') playWinFanfare();
-        else playCardFlip();
+        if (myHand?.outcome === 'win' && (myHand.evalInfo?.multiplier ?? 1) > 1) {
+          playBigHandFanfare();
+        } else if (myHand?.outcome === 'win') {
+          playWinFanfare();
+        } else {
+          playCardFan();
+        }
 
         let topName = '';
         let topLabel = '';
@@ -92,7 +130,7 @@ export const BaiCaoGame: React.FC<BaiCaoGameProps> = ({
 
   const handlePeelAll = () => {
     if (!myHand || bc.phase !== 'peeling') return;
-    playCardFlip();
+    playCardSlap();
     runAction('baicao_peel', { count: 3 });
   };
 
@@ -366,7 +404,10 @@ export const BaiCaoGame: React.FC<BaiCaoGameProps> = ({
                   {!myHand.ready ? (
                     <button
                       type="button"
-                      onClick={() => runAction('baicao_ready')}
+                      onClick={() => {
+                        playCardSlap();
+                        runAction('baicao_ready');
+                      }}
                       className="btn-gold w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold"
                     >
                       <Check className="w-4 h-4" />

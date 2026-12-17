@@ -19,6 +19,7 @@ import {
   playBowlShake,
   playChipTap,
   playWinFanfare,
+  preloadCardSfx,
   speakAnnouncement,
   speakGameCueGroup,
 } from '../lib/sound';
@@ -39,6 +40,10 @@ export const BauCuaGame: React.FC<BauCuaGameProps> = ({
   const [selectedChip, setSelectedChip] = useState<number>(10);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const prevPhaseRef = useRef(room.baucua.phase);
+
+  useEffect(() => {
+    preloadCardSfx();
+  }, []);
 
   const isDealer = room.dealerId === myPlayerId;
   const isHost = room.hostId === myPlayerId;
