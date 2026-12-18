@@ -137,6 +137,23 @@ function cleanNum(val: unknown): number {
   return Math.max(0, Math.min(10_000_000, Math.abs(n)));
 }
 
+function cleanSignedNum(val: unknown): number {
+  const n = Math.round(Number(val) || 0);
+  return Math.max(-10_000_000, Math.min(10_000_000, n));
+}
+
+function buildXiDachTallyPhrase(
+  dealerWins: number,
+  pushes: number,
+  playerWins: number
+): string {
+  const parts: string[] = [];
+  if (dealerWins > 0) parts.push(`thắng ${dealerWins} nhà`);
+  if (pushes > 0) parts.push(`hoà ${pushes} nhà`);
+  if (playerWins > 0) parts.push(`thua ${playerWins} nhà`);
+  return parts.join(', ');
+}
+
 function pickVariant(variants: string[], rawV: unknown): string {
   const idx = Math.abs(Math.round(Number(rawV) || 0)) % variants.length;
   return variants[idx];
@@ -234,9 +251,53 @@ export function buildAnnouncementText(
       const winner = cleanShort(params.winner, 26);
       const delta = cleanNum(params.delta);
       const dealer = cleanShort(params.dealer, 26);
+      const hasDealerNet =
+        params.dealerNet !== undefined &&
+        params.dealerNet !== null &&
+        params.dealerNet !== '';
+      const dealerNet = hasDealerNet
+        ? cleanSignedNum(params.dealerNet)
+        : dealer && !winner && delta > 0
+          ? delta
+          : winner && delta > 0
+            ? -delta
+            : 0;
       const diceStr = dice || 'ba linh vật may mắn';
 
+      // Nhà Cái won net more than any single player (or swept with no player winners)
+      if (dealer && dealerNet > 0 && (!winner || dealerNet > delta)) {
+        if (winner && delta > 0) {
+          return pickVariant(
+            [
+              `Mở bát Bầu Cua! Ra ${diceStr}! ${winner} trúng ${delta} điểm, nhưng tổng kết Nhà cái ${dealer} vẫn lời ròng ${dealerNet} điểm!`,
+              `Khui bát rồi! Ra ${diceStr}! Dù ${winner} ăn ${delta} điểm, Nhà cái ${dealer} vẫn thu gọn lời ròng ${dealerNet} điểm!`,
+              `Tèng teng teng! Ra ${diceStr}! Nhà cái ${dealer} lời ròng ${dealerNet} điểm, riêng ${winner} gỡ được ${delta} điểm!`,
+            ],
+            v
+          );
+        }
+        return pickVariant(
+          [
+            `Mở bát Bầu Cua! Ra ${diceStr}! Nhà cái ${dealer} cười tít mắt hốt trọn ${dealerNet} điểm!`,
+            `Ái chà chà! Ra ${diceStr}! Cửa này Nhà cái ${dealer} cân hết, gom gọn ${dealerNet} điểm!`,
+            `Ra ${diceStr} rồi cả nhà ơi! Nhà cái ${dealer} hốt đậm ${dealerNet} điểm, ai gỡ ván sau nhanh lên!`,
+            `Lộc về tay Cái rồi! Ra ${diceStr}! Nhà cái ${dealer} lắc quá khéo, thu gọn ${dealerNet} điểm!`,
+            `Tới công chuyện! Ra ${diceStr}! Nhà cái ${dealer} gom sạch bàn ${dealerNet} điểm, cả nhà phục sát đất!`,
+          ],
+          v
+        );
+      }
+
       if (winner && delta > 0) {
+        if (hasDealerNet && dealerNet === 0) {
+          return pickVariant(
+            [
+              `Mở bát Bầu Cua! Ra ${diceStr}! Chúc mừng ${winner} trúng ${delta} điểm, còn Nhà cái ${dealer || 'cái'} huề vốn ván này!`,
+              `Khui bát rồi! Ra ${diceStr}! ${winner} ăn ngon ${delta} điểm, Nhà cái ${dealer || 'cái'} giữ nguyên vốn!`,
+            ],
+            v
+          );
+        }
         return pickVariant(
           [
             `Mở bát Bầu Cua! Ra ${diceStr}! Chúc mừng ${winner} trúng đậm ${delta} điểm, quá là có lộc!`,
@@ -249,18 +310,17 @@ export function buildAnnouncementText(
           v
         );
       }
-      if (dealer && delta > 0) {
+
+      if (dealer && dealerNet > 0) {
         return pickVariant(
           [
-            `Mở bát Bầu Cua! Ra ${diceStr}! Nhà cái ${dealer} cười tít mắt hốt trọn ${delta} điểm!`,
-            `Ái chà chà! Ra ${diceStr}! Cửa này Nhà cái ${dealer} cân hết, gom gọn ${delta} điểm!`,
-            `Ra ${diceStr} rồi cả nhà ơi! Nhà cái ${dealer} hốt đậm ${delta} điểm, ai gỡ ván sau nhanh lên!`,
-            `Lộc về tay Cái rồi! Ra ${diceStr}! Nhà cái ${dealer} lắc quá khéo, thu gọn ${delta} điểm!`,
-            `Tới công chuyện! Ra ${diceStr}! Nhà cái ${dealer} gom sạch bàn ${delta} điểm, cả nhà phục sát đất!`,
+            `Mở bát Bầu Cua! Ra ${diceStr}! Nhà cái ${dealer} cười tít mắt hốt trọn ${dealerNet} điểm!`,
+            `Ái chà chà! Ra ${diceStr}! Cửa này Nhà cái ${dealer} cân hết, gom gọn ${dealerNet} điểm!`,
           ],
           v
         );
       }
+
       return pickVariant(
         [
           `Mở bát Bầu Cua! Kết quả là ${diceStr}! Ván này cả nhà huề nhau vui vẻ!`,
@@ -276,37 +336,214 @@ export function buildAnnouncementText(
       const busted = params.busted === '1' || params.busted === true;
       const winner = cleanShort(params.winner, 26);
       const delta = cleanNum(params.delta);
+      const dealerWins = cleanNum(params.dealerWins);
+      const playerWins = cleanNum(params.playerWins);
+      const pushes = cleanNum(params.pushes);
+      const hasDealerNet =
+        params.dealerNet !== undefined &&
+        params.dealerNet !== null &&
+        params.dealerNet !== '';
+      const dealerNet = hasDealerNet
+        ? cleanSignedNum(params.dealerNet)
+        : winner && delta > 0
+          ? -delta
+          : 0;
 
-      if (busted) {
+      const rawOutcome = cleanShort(params.outcome, 24);
+      const outcome =
+        rawOutcome ||
+        (busted
+          ? 'dealer_busted_lose'
+          : winner && delta > 0
+            ? 'dealer_lose_net'
+            : dealerWins > 0 || dealerNet > 0
+              ? pushes > 0
+                ? 'dealer_win_clean'
+                : 'dealer_sweep'
+              : pushes > 0
+                ? 'all_push'
+                : 'dealer_sweep');
+
+      if (outcome === 'all_push') {
+        if (busted) {
+          return pickVariant(
+            [
+              `Hú hồn chim én! Nhà cái ${dealer} bị quắc nhưng cả bàn cũng hoà nhau hết, không ai mất điểm nào!`,
+              `May quá trời! Nhà cái ${dealer} rút lố tay quắc nhưng ván này cả bàn hoà, giữ nguyên túi tiền!`,
+              `Khui bài Xì Dách! Nhà cái ${dealer} quắc mà cả nhà vẫn huề nhau vui vẻ, chia nhanh ván mới nào!`,
+            ],
+            v
+          );
+        }
         return pickVariant(
           [
-            `Khui bài Xì Dách! Nhà cái ${dealer} quắc cần câu rồi, cả làng vỗ tay ăn tiền thôi!`,
-            `Toang rồi ông giáo ơi! Nhà cái ${dealer} quắc nặng, phát lì xì sớm cho cả sòng luôn!`,
-            `Úi chà! Nhà cái ${dealer} rút lố tay quắc rồi, cả nhà mở cờ trong bụng!`,
+            `Khui bài Xì Dách! Nhà cái ${dealer} được ${dealerLabel} — ván này cả bàn hoà nhau vui vẻ, không ai mất điểm!`,
+            `Bất phân thắng bại! Nhà cái ${dealer} cầm ${dealerLabel}, cả sòng huề tiền, chia lại ván mới nha!`,
+            `Hoà khí sinh tài! Nhà cái ${dealer} lên ${dealerLabel}, ván này hoà cả bàn, chưa ai mất đồng nào!`,
+          ],
+          v
+        );
+      }
+
+      if (outcome === 'dealer_busted_lose') {
+        const lossAmt = Math.abs(dealerNet) || delta;
+        const lossPhrase = lossAmt > 0 ? ` ${lossAmt} điểm` : '';
+        const hasMixed = pushes > 0 || dealerWins > 0;
+        const totalHands = dealerWins + pushes + playerWins;
+
+        if (hasMixed) {
+          const tally = buildXiDachTallyPhrase(dealerWins, pushes, playerWins);
+          const winNote =
+            winner && delta > 0
+              ? playerWins > 1
+                ? ` ${winner} ăn đậm nhất ${delta} điểm!`
+                : ` Chúc mừng ${winner} ăn ${delta} điểm!`
+              : '';
+          return pickVariant(
+            [
+              `Úi chà! Nhà cái ${dealer} bị quắc — ${tally}, chung ròng${lossPhrase}!${winNote}`,
+              `Toang nhẹ rồi! Nhà cái ${dealer} rút lố tay quắc, ${tally}, mất ròng${lossPhrase}!${winNote}`,
+              `Khui bài Xì Dách! Nhà cái ${dealer} bị quắc, ${tally}, lỗ${lossPhrase}!${winNote}`,
+            ],
+            v
+          );
+        }
+
+        if (totalHands === 1 && winner) {
+          return pickVariant(
+            [
+              `Úi chà! Nhà cái ${dealer} rút lố tay quắc rồi, chúc mừng ${winner} hốt gọn${lossPhrase}!`,
+              `Toang rồi! Nhà cái ${dealer} bị quắc, chung ngay${lossPhrase} cho ${winner}!`,
+              `Rất tiếc cho Nhà cái ${dealer}, rút quá tay bị quắc — ${winner} ngồi im cũng ăn${lossPhrase}!`,
+            ],
+            v
+          );
+        }
+
+        return pickVariant(
+          [
+            `Khui bài Xì Dách! Nhà cái ${dealer} quắc cần câu rồi, cả làng vỗ tay ăn tiền${lossPhrase ? `, chung tổng cộng${lossPhrase}` : ''}!`,
+            `Toang rồi ông giáo ơi! Nhà cái ${dealer} quắc nặng, phát lì xì sớm${lossPhrase} cho cả sòng luôn!`,
+            `Úi chà! Nhà cái ${dealer} rút lố tay quắc rồi, cả nhà mở cờ trong bụng${lossPhrase ? ` hốt trọn${lossPhrase}` : ''}!`,
             `Bùng nổ rồi cả nhà ơi! Nhà cái ${dealer} lố điểm quắc luôn, ván này phát tài tập thể!`,
             `Rất tiếc cho Nhà cái ${dealer}, rút quá tay bị quắc rồi, mời cả làng nhận lộc đầu xuân!`,
           ],
           v
         );
       }
-      if (winner && delta > 0) {
+
+      if (outcome === 'dealer_lose_net') {
+        const lossAmt = Math.abs(dealerNet) || delta;
+        const winnerStr = winner || 'nhà con';
+        const hasMixed = pushes > 0 || dealerWins > 0;
+
+        if (hasMixed) {
+          const tally = buildXiDachTallyPhrase(dealerWins, pushes, playerWins);
+          const winNote =
+            winner && delta > 0
+              ? playerWins > 1
+                ? ` ${winner} ăn đậm nhất ${delta} điểm!`
+                : ` Chúc mừng ${winner} thắng ${delta} điểm!`
+              : '';
+          return pickVariant(
+            [
+              `Khui bài Xì Dách! Nhà cái ${dealer} được ${dealerLabel} — ${tally}, lỗ ròng ${lossAmt} điểm!${winNote}`,
+              `Lật bài rồi! Nhà cái ${dealer} cầm ${dealerLabel}, ${tally}, chung ròng ${lossAmt} điểm!${winNote}`,
+              `Xét bài xong xuôi! Ván này Nhà cái ${dealer} ${tally}, mất ${lossAmt} điểm!${winNote}`,
+              `Rất tiếc cho Nhà cái ${dealer}! Cầm ${dealerLabel} nhưng ${tally}, lỗ ${lossAmt} điểm!${winNote}`,
+            ],
+            v
+          );
+        }
+
+        if (playerWins > 1) {
+          const winNote =
+            winner && delta > 0 ? ` ${winner} dẫn đầu ăn ${delta} điểm!` : '';
+          return pickVariant(
+            [
+              `Khui bài Xì Dách! Nhà cái ${dealer} được ${dealerLabel}, thua trắng cả ${playerWins} nhà, chung tổng cộng ${lossAmt} điểm!${winNote}`,
+              `Lật bài nào! Nhà cái ${dealer} có ${dealerLabel} không đỡ nổi, mất trọn ${lossAmt} điểm cho cả ${playerWins} nhà!${winNote}`,
+              `Toang rồi! Nhà cái ${dealer} cầm ${dealerLabel} mà thua sạch cả bàn, chung ${lossAmt} điểm!${winNote}`,
+            ],
+            v
+          );
+        }
+
         return pickVariant(
           [
-            `Khui bài Xì Dách! Nhà cái ${dealer} được ${dealerLabel}. Chúc mừng ${winner} thắng giòn giã ${delta} điểm!`,
-            `Lật bài nào! Nhà cái ${dealer} có ${dealerLabel}, nhưng ${winner} cao tay hơn hốt gọn ${delta} điểm!`,
-            `Xét bài xong xuôi! Nhà cái ${dealer} cầm ${dealerLabel}, riêng ${winner} bứt phá ăn ${delta} điểm!`,
-            `Kịch tính quá trời! Dù Nhà cái ${dealer} có ${dealerLabel}, ${winner} vẫn xuất sắc rinh ${delta} điểm!`,
-            `Chúc mừng cao thủ ${winner}! Đánh bại ${dealerLabel} của Nhà cái ${dealer}, bỏ túi ${delta} điểm!`,
+            `Khui bài Xì Dách! Nhà cái ${dealer} được ${dealerLabel}, thua ${winnerStr} ${lossAmt} điểm! Chúc mừng ${winnerStr}!`,
+            `Lật bài nào! Nhà cái ${dealer} có ${dealerLabel}, nhưng ${winnerStr} cao tay hơn hốt gọn ${lossAmt} điểm!`,
+            `Chúc mừng cao thủ ${winnerStr}! Đánh bại ${dealerLabel} của Nhà cái ${dealer}, bỏ túi ${lossAmt} điểm!`,
+            `Kịch tính quá trời! Dù Nhà cái ${dealer} có ${dealerLabel}, ${winnerStr} vẫn xuất sắc rinh ${lossAmt} điểm!`,
+          ],
+          v
+        );
+      }
+
+      if (outcome === 'dealer_even') {
+        const tally =
+          buildXiDachTallyPhrase(dealerWins, pushes, playerWins) || 'có thắng có thua';
+        const winNote =
+          winner && delta > 0 ? ` Riêng ${winner} ăn được ${delta} điểm!` : '';
+        return pickVariant(
+          [
+            `Kịch tính quá trời! Nhà cái ${dealer} cầm ${dealerLabel}, ${tally} — tổng ván này Nhà cái huề vốn!${winNote}`,
+            `Ván này cân tài cân sức! Nhà cái ${dealer} ${tally}, giữ nguyên số dư không lời không lỗ!${winNote}`,
+            `Lật bài xong xuôi! Nhà cái ${dealer} được ${dealerLabel}, ${tally}, huề vốn vui vẻ!${winNote}`,
+          ],
+          v
+        );
+      }
+
+      if (outcome === 'dealer_win_net') {
+        const gainAmt = Math.abs(dealerNet);
+        const tally = buildXiDachTallyPhrase(dealerWins, pushes, playerWins);
+        const winNote =
+          winner && delta > 0
+            ? `dù ${winner} ăn được ${delta} điểm`
+            : 'dù bị nhà con gỡ lại';
+        return pickVariant(
+          [
+            `Khui bài Xì Dách! Nhà cái ${dealer} cầm ${dealerLabel} — ${tally}, vẫn lời ròng ${gainAmt} điểm ${winNote}!`,
+            `Lật bài nào! ${winner && delta > 0 ? `Chúc mừng ${winner} ăn ${delta} điểm, nhưng ` : ''}tổng kết Nhà cái ${dealer} vẫn thắng ròng ${gainAmt} điểm!`,
+            `Ván này sôi nổi quá trời! Nhà cái ${dealer} ${tally}, bỏ túi ròng ${gainAmt} điểm!`,
+          ],
+          v
+        );
+      }
+
+      if (outcome === 'dealer_win_clean') {
+        const gainAmt = Math.abs(dealerNet);
+        const tally = buildXiDachTallyPhrase(dealerWins, pushes, 0);
+        return pickVariant(
+          [
+            `Khui bài Xì Dách! Nhà cái ${dealer} cầm ${dealerLabel} — ${tally}, thu về ${gainAmt} điểm!`,
+            `Khá quá trời! Nhà cái ${dealer} lên ${dealerLabel}, ${tally}, bỏ túi ngon lành ${gainAmt} điểm!`,
+            `Nhà cái ${dealer} giữ vững phong độ với ${dealerLabel} — ${tally}, lời ròng ${gainAmt} điểm!`,
+          ],
+          v
+        );
+      }
+
+      // outcome === 'dealer_sweep' (all nhà con lost to Nhà Cái!)
+      const gainAmt = Math.abs(dealerNet);
+      const gainStr = gainAmt > 0 ? ` thu về ${gainAmt} điểm` : '';
+      if (dealerWins === 1) {
+        return pickVariant(
+          [
+            `Khui bài Xì Dách! Nhà cái ${dealer} cầm ${dealerLabel}, thắng gọn${gainStr}!`,
+            `Ghê quá đi thôi! Nhà cái ${dealer} lên ${dealerLabel}, bỏ túi${gainStr}!`,
+            `Nhà cái ${dealer} chốt hạ ${dealerLabel}, thắng đẹp${gainStr}!`,
           ],
           v
         );
       }
       return pickVariant(
         [
-          `Khui bài Xì Dách! Nhà cái ${dealer} cầm ${dealerLabel}, hốt trọn cả bàn không trượt phát nào!`,
-          `Ghê quá đi thôi! Nhà cái ${dealer} lên ${dealerLabel}, cả sòng ngoan ngoãn nộp điểm!`,
+          `Khui bài Xì Dách! Nhà cái ${dealer} cầm ${dealerLabel}, hốt trọn cả bàn${gainStr} không trượt phát nào!`,
+          `Ghê quá đi thôi! Nhà cái ${dealer} lên ${dealerLabel}, cả sòng ngoan ngoãn nộp${gainAmt > 0 ? ` ${gainAmt}` : ''} điểm!`,
           `Nhà cái ${dealer} vững như bàn thạch với ${dealerLabel}, ai muốn gỡ thì tăng cược ván sau nha!`,
-          `Không thể cản nổi Nhà cái ${dealer}! Với ${dealerLabel}, toàn bộ tiền cược đã về một mối!`,
+          `Không thể cản nổi Nhà cái ${dealer}! Với ${dealerLabel}, toàn bộ tiền cược${gainStr} đã về một mối!`,
           `Quá khét! Nhà cái ${dealer} chốt hạ ${dealerLabel}, cả làng lắc đầu chịu thua!`,
         ],
         v

@@ -8,6 +8,7 @@ import type {
   RoomHouseRules,
   Suit,
   XiDachEval,
+  XiDachPlayerHand,
 } from './types.js';
 
 export const DEFAULT_HOUSE_RULES: RoomHouseRules = {
@@ -814,6 +815,98 @@ export function compareXiDachHands(
     outcome: 'push',
     playerDelta: 0,
     reason: `Hoà ${playerEval.score} điểm`,
+  };
+}
+
+export type XiDachSettleOutcome =
+  | 'all_push'
+  | 'dealer_sweep'
+  | 'dealer_win_clean'
+  | 'dealer_win_net'
+  | 'dealer_even'
+  | 'dealer_lose_net'
+  | 'dealer_busted_lose';
+
+export interface XiDachRoundSummary {
+  outcome: XiDachSettleOutcome;
+  /** Net points for Nhà Cái (>0 = Nhà Cái lời, <0 = Nhà Cái lỗ, 0 = Hoà / Huề vốn) */
+  dealerNet: number;
+  /** Count of nhà con hands beaten by Nhà Cái (hand.outcome === 'lose') */
+  dealerWins: number;
+  /** Count of nhà con hands that beat Nhà Cái (hand.outcome === 'win') */
+  playerWins: number;
+  /** Count of pushed hands (hand.outcome === 'push') */
+  pushes: number;
+  totalHands: number;
+  dealerBusted: boolean;
+  topWinnerId: string | null;
+  topWinnerDelta: number;
+}
+
+/**
+ * Summarizes a settled Xì Dách round from Nhà Cái's perspective so voice announcements,
+ * dealer summary badges, and SFX always match exact round payouts with zero false-win claims.
+ */
+export function summarizeXiDachRound(
+  hands: Record<string, Pick<XiDachPlayerHand, 'outcome' | 'payout'>>,
+  dealerEval?: XiDachEval
+): XiDachRoundSummary {
+  const dealerBusted =
+    dealerEval?.category === 'quac' || dealerEval?.category === 'quac_nang';
+
+  let dealerNet = 0;
+  let dealerWins = 0;
+  let playerWins = 0;
+  let pushes = 0;
+  let totalHands = 0;
+  let topWinnerId: string | null = null;
+  let topWinnerDelta = 0;
+
+  for (const [pid, h] of Object.entries(hands)) {
+    totalHands += 1;
+    const payout = h.payout ?? 0;
+    dealerNet -= payout;
+
+    if (h.outcome === 'win' || (!h.outcome && payout > 0)) {
+      playerWins += 1;
+      if (payout > topWinnerDelta) {
+        topWinnerDelta = payout;
+        topWinnerId = pid;
+      }
+    } else if (h.outcome === 'lose' || (!h.outcome && payout < 0)) {
+      dealerWins += 1;
+    } else {
+      pushes += 1;
+    }
+  }
+
+  let outcome: XiDachSettleOutcome;
+  if (dealerWins === 0 && playerWins === 0) {
+    outcome = 'all_push';
+  } else if (dealerNet > 0) {
+    if (playerWins === 0 && pushes === 0) {
+      outcome = 'dealer_sweep';
+    } else if (playerWins === 0) {
+      outcome = 'dealer_win_clean';
+    } else {
+      outcome = 'dealer_win_net';
+    }
+  } else if (dealerNet < 0) {
+    outcome = dealerBusted ? 'dealer_busted_lose' : 'dealer_lose_net';
+  } else {
+    outcome = 'dealer_even';
+  }
+
+  return {
+    outcome,
+    dealerNet,
+    dealerWins,
+    playerWins,
+    pushes,
+    totalHands,
+    dealerBusted,
+    topWinnerId,
+    topWinnerDelta,
   };
 }
 

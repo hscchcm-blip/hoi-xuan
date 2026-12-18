@@ -97,7 +97,8 @@ export const BauCuaGame: React.FC<BauCuaGameProps> = ({
           {
             dice: diceNames,
             winner: topWinnerName || undefined,
-            dealer: !topWinnerName && dealerDelta > 0 ? dealerName : undefined,
+            dealer: dealerName || undefined,
+            dealerNet: dealerDelta,
             delta: topWinnerName ? topWinnerDelta : dealerDelta > 0 ? dealerDelta : 0,
             v: bc.roundNumber,
           },

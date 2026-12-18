@@ -11,7 +11,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import type { RoomPublicState } from '@shared/types';
-import { evaluateXiDachHand } from '@shared/games';
+import { evaluateXiDachHand, summarizeXiDachRound } from '@shared/games';
 import { formatPoints, formatVnd } from '@shared/ledger';
 import { emitRoomAction } from '../lib/api';
 import {
@@ -181,33 +181,50 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
         speakGameCueGroup(hasInstant ? 'xidach-instant' : 'xidach-deal', xd.roundNumber);
       }
       if (xd.phase === 'settled') {
-        const myWin = myHand?.outcome === 'win';
-        const myLost = myHand?.outcome === 'lose';
-        if (myWin && (myHand?.evalInfo?.multiplier ?? 1) > 1) playBigHandFanfare();
-        else if (myWin) playWinFanfare();
-        else if (myLost && (myHand?.evalInfo?.category === 'quac' || myHand?.evalInfo?.category === 'quac_nang')) {
-          playCardBust();
-        } else {
-          playCardFan();
-        }
+        const summary = summarizeXiDachRound(xd.hands, xd.dealerEval);
 
-        const busted =
-          xd.dealerEval?.category === 'quac' ||
-          xd.dealerEval?.category === 'quac_nang';
-        let topName = '';
-        let topDelta = 0;
-        for (const [pid, h] of Object.entries(xd.hands)) {
-          if ((h.payout ?? 0) > topDelta) {
-            topDelta = h.payout ?? 0;
-            topName = room.players.find((p) => p.id === pid)?.name ?? '';
+        if (isDealer) {
+          if (summary.dealerNet > 0) {
+            if (summary.outcome === 'dealer_sweep' && summary.totalHands >= 2) {
+              playBigHandFanfare();
+            } else {
+              playWinFanfare();
+            }
+          } else if (summary.dealerNet < 0) {
+            playCardBust();
+          } else {
+            playCardFan();
+          }
+        } else {
+          const myWin = myHand?.outcome === 'win';
+          const myLost = myHand?.outcome === 'lose';
+          if (myWin && (myHand?.evalInfo?.multiplier ?? 1) > 1) playBigHandFanfare();
+          else if (myWin) playWinFanfare();
+          else if (
+            myLost &&
+            (myHand?.evalInfo?.category === 'quac' ||
+              myHand?.evalInfo?.category === 'quac_nang')
+          ) {
+            playCardBust();
+          } else {
+            playCardFan();
           }
         }
+
+        const topWinnerName = summary.topWinnerId
+          ? room.players.find((p) => p.id === summary.topWinnerId)?.name ?? ''
+          : '';
         speakAnnouncement(room.code, 'xidach_settle', {
           dealer: dealer?.name ?? 'Nhà Cái',
           dealerLabel: xd.dealerEval?.label ?? '',
-          busted,
-          winner: topName || undefined,
-          delta: topDelta,
+          outcome: summary.outcome,
+          busted: summary.dealerBusted,
+          dealerNet: summary.dealerNet,
+          dealerWins: summary.dealerWins,
+          playerWins: summary.playerWins,
+          pushes: summary.pushes,
+          winner: topWinnerName || undefined,
+          delta: summary.topWinnerDelta,
           v: xd.roundNumber,
         });
       }
@@ -219,7 +236,10 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
     xd.dealerEval,
     xd.hands,
     dealer?.name,
+    isDealer,
     myHand?.outcome,
+    myHand?.evalInfo?.multiplier,
+    myHand?.evalInfo?.category,
     room.code,
     room.players,
   ]);
@@ -239,6 +259,16 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
           .filter(([, h]) => h.status === 'playing')
           .map(([pid]) => room.players.find((p) => p.id === pid)?.name ?? 'Người chơi')
       : [];
+
+  const settledSummary =
+    xd.phase === 'settled' ? summarizeXiDachRound(xd.hands, xd.dealerEval) : null;
+
+  const dealerTallyParts: string[] = [];
+  if (settledSummary) {
+    if (settledSummary.dealerWins > 0) dealerTallyParts.push(`Thắng ${settledSummary.dealerWins}`);
+    if (settledSummary.pushes > 0) dealerTallyParts.push(`Hoà ${settledSummary.pushes}`);
+    if (settledSummary.playerWins > 0) dealerTallyParts.push(`Thua ${settledSummary.playerWins}`);
+  }
 
   const dealerCanCheck =
     xd.phase === 'dealer_turn' &&
@@ -408,6 +438,35 @@ export const XiDachGame: React.FC<XiDachGameProps> = ({
                 {Array.from({ length: xd.dealerHiddenCount }).map((_, idx) => (
                   <PlayingCard key={`dh-${idx}`} faceDown size="sm" />
                 ))}
+              </div>
+            )}
+
+            {/* Clear Dealer Round Result Summary on Settle */}
+            {settledSummary && (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-black/30 border border-[#E4AE3B]/30 px-2.5 py-1.5">
+                <span className="text-[11px] font-semibold text-[#F5E2B3]">
+                  Kết quả Cái:{' '}
+                  <strong className="text-[#FFFBF0]">
+                    {settledSummary.outcome === 'all_push'
+                      ? 'Cả bàn Hoà'
+                      : dealerTallyParts.join(' · ')}
+                  </strong>
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-xs font-extrabold num ${
+                    settledSummary.dealerNet > 0
+                      ? 'bg-[#1B6B45] text-[#FFFBF0]'
+                      : settledSummary.dealerNet < 0
+                        ? 'bg-[#B8221A] text-[#FFFBF0]'
+                        : 'bg-white/20 text-[#FFFBF0]'
+                  }`}
+                >
+                  {settledSummary.dealerNet > 0
+                    ? `Lời ${formatPoints(settledSummary.dealerNet)}đ`
+                    : settledSummary.dealerNet < 0
+                      ? `Lỗ ${formatPoints(settledSummary.dealerNet)}đ`
+                      : 'Hoà (0đ)'}
+                </span>
               </div>
             )}
 

@@ -17,6 +17,7 @@ import {
   evaluateBaiCaoHand,
   evaluateXiDachHand,
   getLotoChantVariant,
+  summarizeXiDachRound,
 } from '../games.js';
 import { calculateSettlements } from '../ledger.js';
 
@@ -441,4 +442,217 @@ test('Real-world Tết suite: Lô Tô cash_qr & Đồng Kinh split, Bầu Cua un
   // Transfer Host to p2
   const afterTransfer = await act(hostId, 'transfer_host', { targetPlayerId: p2Id });
   assert.equal(afterTransfer.hostId, p2Id);
+});
+
+test('Xì Dách & Bầu Cua settlement voice strictly reflects exact win/push/lose outcomes (never false-win)', () => {
+  const eval17 = { category: 'du_tuoi' as const, score: 17, label: '17 điểm', multiplier: 1 };
+  const evalQuac = { category: 'quac' as const, score: 23, label: 'Quắc (23)', multiplier: 1 };
+
+  // 1. User's reported bug: Nhà Cái hòa 1, thua 1 (không quắc) -> MUST report loss, NEVER dealer win!
+  const pushAndLose = summarizeXiDachRound(
+    {
+      p1: { outcome: 'push', payout: 0 },
+      p2: { outcome: 'win', payout: 10 },
+    },
+    eval17
+  );
+  assert.equal(pushAndLose.outcome, 'dealer_lose_net');
+  assert.equal(pushAndLose.dealerNet, -10);
+  assert.equal(pushAndLose.pushes, 1);
+  assert.equal(pushAndLose.playerWins, 1);
+  assert.equal(pushAndLose.dealerWins, 0);
+  for (let v = 0; v < 5; v++) {
+    const txt = buildAnnouncementText('xidach_settle', {
+      dealer: 'Minh',
+      dealerLabel: eval17.label,
+      outcome: pushAndLose.outcome,
+      busted: '0',
+      dealerNet: pushAndLose.dealerNet,
+      dealerWins: pushAndLose.dealerWins,
+      playerWins: pushAndLose.playerWins,
+      pushes: pushAndLose.pushes,
+      winner: 'Lan',
+      delta: 10,
+      v,
+    });
+    assert.ok(txt.includes('hoà 1 nhà, thua 1 nhà'), `Missing tally in v=${v}: ${txt}`);
+    assert.ok(txt.includes('10 điểm'), `Missing loss amount in v=${v}: ${txt}`);
+    assert.ok(!txt.includes('hốt trọn'), `False dealer sweep in v=${v}: ${txt}`);
+    assert.ok(!txt.includes('nộp điểm'), `False dealer win in v=${v}: ${txt}`);
+  }
+
+  // 2. Nhà Cái quắc, hòa 1 (con cũng quắc) thua 1 -> MUST NOT shout "cả làng ăn tiền"!
+  const bustedPushAndLose = summarizeXiDachRound(
+    {
+      p1: { outcome: 'push', payout: 0 },
+      p2: { outcome: 'win', payout: 10 },
+    },
+    evalQuac
+  );
+  assert.equal(bustedPushAndLose.outcome, 'dealer_busted_lose');
+  const bustedMixedTxt = buildAnnouncementText('xidach_settle', {
+    dealer: 'Minh',
+    dealerLabel: evalQuac.label,
+    outcome: bustedPushAndLose.outcome,
+    busted: '1',
+    dealerNet: bustedPushAndLose.dealerNet,
+    dealerWins: bustedPushAndLose.dealerWins,
+    playerWins: bustedPushAndLose.playerWins,
+    pushes: bustedPushAndLose.pushes,
+    winner: 'Lan',
+    delta: 10,
+    v: 0,
+  });
+  assert.ok(bustedMixedTxt.includes('hoà 1 nhà, thua 1 nhà'));
+  assert.ok(!bustedMixedTxt.includes('cả làng'));
+
+  // 3. Cả bàn Hoà (không quắc & có quắc) -> MUST report all-push, NEVER dealer win or cả làng ăn tiền!
+  const allPush = summarizeXiDachRound(
+    {
+      p1: { outcome: 'push', payout: 0 },
+      p2: { outcome: 'push', payout: 0 },
+    },
+    eval17
+  );
+  assert.equal(allPush.outcome, 'all_push');
+  const allPushTxt = buildAnnouncementText('xidach_settle', {
+    dealer: 'Minh',
+    dealerLabel: eval17.label,
+    outcome: allPush.outcome,
+    busted: '0',
+    dealerNet: 0,
+    dealerWins: 0,
+    playerWins: 0,
+    pushes: 2,
+    v: 0,
+  });
+  assert.ok(allPushTxt.includes('hoà'));
+  assert.ok(!allPushTxt.includes('hốt trọn'));
+
+  const allBustPush = summarizeXiDachRound(
+    {
+      p1: { outcome: 'push', payout: 0 },
+      p2: { outcome: 'push', payout: 0 },
+    },
+    evalQuac
+  );
+  assert.equal(allBustPush.outcome, 'all_push');
+  const allBustTxt = buildAnnouncementText('xidach_settle', {
+    dealer: 'Minh',
+    dealerLabel: evalQuac.label,
+    outcome: allBustPush.outcome,
+    busted: '1',
+    dealerNet: 0,
+    dealerWins: 0,
+    playerWins: 0,
+    pushes: 2,
+    v: 0,
+  });
+  assert.ok(allBustTxt.includes('quắc') && allBustTxt.includes('hoà'));
+  assert.ok(!allBustTxt.includes('cả làng vỗ tay ăn tiền'));
+
+  // 4. Nhà Cái thắng 1, hòa 1 -> dealer_win_clean (does NOT falsely say swept everyone!)
+  const winAndPush = summarizeXiDachRound(
+    {
+      p1: { outcome: 'push', payout: 0 },
+      p2: { outcome: 'lose', payout: -10 },
+    },
+    eval17
+  );
+  assert.equal(winAndPush.outcome, 'dealer_win_clean');
+  assert.equal(winAndPush.dealerNet, 10);
+  const winPushTxt = buildAnnouncementText('xidach_settle', {
+    dealer: 'Minh',
+    dealerLabel: eval17.label,
+    outcome: winAndPush.outcome,
+    dealerNet: 10,
+    dealerWins: 1,
+    playerWins: 0,
+    pushes: 1,
+    v: 0,
+  });
+  assert.ok(winPushTxt.includes('thắng 1 nhà, hoà 1 nhà'));
+  assert.ok(!winPushTxt.includes('không trượt phát nào'));
+
+  // 5. Nhà Cái thắng 1, thua 1 ngang tiền -> dealer_even (huề vốn)
+  const evenRound = summarizeXiDachRound(
+    {
+      p1: { outcome: 'lose', payout: -10 },
+      p2: { outcome: 'win', payout: 10 },
+    },
+    eval17
+  );
+  assert.equal(evenRound.outcome, 'dealer_even');
+  assert.equal(evenRound.dealerNet, 0);
+  const evenTxt = buildAnnouncementText('xidach_settle', {
+    dealer: 'Minh',
+    dealerLabel: eval17.label,
+    outcome: evenRound.outcome,
+    dealerNet: 0,
+    dealerWins: 1,
+    playerWins: 1,
+    pushes: 0,
+    winner: 'Lan',
+    delta: 10,
+    v: 0,
+  });
+  assert.ok(evenTxt.includes('huề vốn'));
+
+  // 6. Nhà Cái thắng ròng (+10đ) dù vẫn bị 1 nhà ăn (+10đ vs -20đ) -> dealer_win_net
+  const winNetRound = summarizeXiDachRound(
+    {
+      p1: { outcome: 'lose', payout: -20 },
+      p2: { outcome: 'win', payout: 10 },
+    },
+    eval17
+  );
+  assert.equal(winNetRound.outcome, 'dealer_win_net');
+  assert.equal(winNetRound.dealerNet, 10);
+  const winNetTxt = buildAnnouncementText('xidach_settle', {
+    dealer: 'Minh',
+    dealerLabel: eval17.label,
+    outcome: winNetRound.outcome,
+    dealerNet: 10,
+    dealerWins: 1,
+    playerWins: 1,
+    pushes: 0,
+    winner: 'Lan',
+    delta: 10,
+    v: 0,
+  });
+  assert.ok(winNetTxt.includes('lời ròng 10 điểm'));
+
+  // 7. Nhà Cái thắng trọn 2 nhà -> dealer_sweep
+  const sweepRound = summarizeXiDachRound(
+    {
+      p1: { outcome: 'lose', payout: -10 },
+      p2: { outcome: 'lose', payout: -10 },
+    },
+    eval17
+  );
+  assert.equal(sweepRound.outcome, 'dealer_sweep');
+  assert.equal(sweepRound.dealerNet, 20);
+  const sweepTxt = buildAnnouncementText('xidach_settle', {
+    dealer: 'Minh',
+    dealerLabel: eval17.label,
+    outcome: sweepRound.outcome,
+    dealerNet: 20,
+    dealerWins: 2,
+    playerWins: 0,
+    pushes: 0,
+    v: 0,
+  });
+  assert.ok(sweepTxt.includes('hốt trọn cả bàn') && sweepTxt.includes('20 điểm'));
+
+  // 8. Bầu Cua when Nhà Cái lời ròng +40đ dù có 1 người trúng +10đ -> must NOT say "Nhà Cái khóc thét"
+  const bcNetDealerTxt = buildAnnouncementText('baucua_reveal', {
+    dice: 'Nai, Cua, Gà',
+    dealer: 'Minh',
+    dealerNet: 40,
+    winner: 'Lan',
+    delta: 10,
+    v: 2,
+  });
+  assert.ok(bcNetDealerTxt.includes('lời ròng 40 điểm'));
+  assert.ok(!bcNetDealerTxt.includes('khóc thét'));
 });

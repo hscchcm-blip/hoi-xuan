@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Crown, Trophy, Volume2, VolumeX, BellRing, Sparkles, Music, MessageCircle } from 'lucide-react';
 import type { BauCuaMascot, RoomPublicState, ServerNetworkInfo } from '@shared/types';
-import { BAU_CUA_MASCOTS } from '@shared/games';
+import { BAU_CUA_MASCOTS, summarizeXiDachRound } from '@shared/games';
 import { formatPoints, formatVnd } from '@shared/ledger';
 import { apiFetchRoomState, fetchServerInfo } from '../lib/api';
 import { subscribeToRoom } from '../lib/realtime';
@@ -168,7 +168,8 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
             topName = room.players.find((p) => p.id === pid)?.name ?? '';
           }
         }
-        const dealerName = room.players.find((p) => p.id === room.dealerId)?.name ?? '';
+        const dealerName =
+          room.players.find((p) => p.id === room.dealerId)?.name ?? 'Nhà Cái';
         const dealerDelta = room.baucua.lastPayouts[room.dealerId] ?? 0;
         speakAnnouncement(
           room.code,
@@ -176,7 +177,8 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
           {
             dice: diceNames,
             winner: topName || undefined,
-            dealer: !topName && dealerDelta > 0 ? dealerName : undefined,
+            dealer: dealerName || undefined,
+            dealerNet: dealerDelta,
             delta: topName ? topDelta : dealerDelta > 0 ? dealerDelta : 0,
             v: room.baucua.roundNumber,
           },
@@ -193,23 +195,21 @@ export const TvView: React.FC<TvViewProps> = ({ roomCode }) => {
       if (room.xidach.phase === 'settled') {
         playCardFan();
         const dealerName = room.players.find((p) => p.id === room.dealerId)?.name ?? 'Nhà Cái';
-        const busted =
-          room.xidach.dealerEval?.category === 'quac' ||
-          room.xidach.dealerEval?.category === 'quac_nang';
-        let topName = '';
-        let topDelta = 0;
-        for (const [pid, h] of Object.entries(room.xidach.hands)) {
-          if ((h.payout ?? 0) > topDelta) {
-            topDelta = h.payout ?? 0;
-            topName = room.players.find((p) => p.id === pid)?.name ?? '';
-          }
-        }
+        const summary = summarizeXiDachRound(room.xidach.hands, room.xidach.dealerEval);
+        const topWinnerName = summary.topWinnerId
+          ? room.players.find((p) => p.id === summary.topWinnerId)?.name ?? ''
+          : '';
         speakAnnouncement(room.code, 'xidach_settle', {
           dealer: dealerName,
           dealerLabel: room.xidach.dealerEval?.label ?? '',
-          busted,
-          winner: topName || undefined,
-          delta: topDelta,
+          outcome: summary.outcome,
+          busted: summary.dealerBusted,
+          dealerNet: summary.dealerNet,
+          dealerWins: summary.dealerWins,
+          playerWins: summary.playerWins,
+          pushes: summary.pushes,
+          winner: topWinnerName || undefined,
+          delta: summary.topWinnerDelta,
           v: room.xidach.roundNumber,
         });
       }
