@@ -4,6 +4,14 @@ import type { StoredRoom } from './roomEngine.js';
 
 export type LocalUpdateListener = (meta: { version: number; activeGame: string }) => void;
 
+export interface KeepAliveResult {
+  mode: 'supabase' | 'memory';
+  activeRooms: number;
+  prunedRooms: number;
+  cutoffIso: string;
+  checkedAt: string;
+}
+
 export interface RoomStore {
   readonly mode: 'supabase' | 'memory';
   readonly realtimeMode: 'supabase' | 'sse';
@@ -15,6 +23,10 @@ export interface RoomStore {
     code: string,
     mutator: (room: StoredRoom) => { result: T; newRound?: RoundRecord }
   ): Promise<{ room: StoredRoom; result: T }>;
+  keepAliveAndPrune(options?: {
+    staleDays?: number;
+    batchLimit?: number;
+  }): Promise<KeepAliveResult>;
   subscribeLocal(code: string, listener: LocalUpdateListener): () => void;
 }
 
@@ -193,6 +205,57 @@ export class SupabaseRoomStore implements RoomStore {
     }
   }
 
+  public async keepAliveAndPrune(
+    options: { staleDays?: number; batchLimit?: number } = {}
+  ): Promise<KeepAliveResult> {
+    const staleDays = Math.max(1, Math.min(365, Math.round(options.staleDays ?? 30)));
+    const batchLimit = Math.max(1, Math.min(500, Math.round(options.batchLimit ?? 200)));
+    const cutoffIso = new Date(Date.now() - staleDays * 86_400_000).toISOString();
+
+    // 1. Find stale rooms via idx_rooms_updated_at (also counts as external PostgREST activity)
+    const { data: staleRows, error: findErr } = await this.client
+      .from('rooms')
+      .select('code')
+      .lt('updated_at', cutoffIso)
+      .order('updated_at', { ascending: true })
+      .limit(batchLimit);
+
+    if (findErr) {
+      throw new Error(`Supabase keep-alive query failed: ${findErr.message}`);
+    }
+
+    // 2. Delete up to batchLimit stale rooms in one short transaction (cascades to round_history)
+    let prunedRooms = 0;
+    const staleCodes = (staleRows ?? []).map((r) => String(r.code));
+    if (staleCodes.length > 0) {
+      const { count: deletedCount, error: delErr } = await this.client
+        .from('rooms')
+        .delete({ count: 'exact' })
+        .in('code', staleCodes);
+      if (delErr) {
+        throw new Error(`Supabase stale room cleanup failed: ${delErr.message}`);
+      }
+      prunedRooms = deletedCount ?? staleCodes.length;
+    }
+
+    // 3. Lightweight HEAD count to verify DB health & active room tally
+    const { count: activeCount, error: countErr } = await this.client
+      .from('rooms')
+      .select('code', { count: 'exact', head: true });
+
+    if (countErr) {
+      throw new Error(`Supabase active room count failed: ${countErr.message}`);
+    }
+
+    return {
+      mode: 'supabase',
+      activeRooms: activeCount ?? 0,
+      prunedRooms,
+      cutoffIso,
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
   public subscribeLocal(code: string, listener: LocalUpdateListener): () => void {
     const upper = code.toUpperCase();
     if (!this.localListeners.has(upper)) this.localListeners.set(upper, new Set());
@@ -256,6 +319,33 @@ export class MemoryRoomStore implements RoomStore {
     const set = this.listeners.get(code.toUpperCase());
     if (!set) return;
     for (const fn of set) fn({ version, activeGame });
+  }
+
+  public async keepAliveAndPrune(
+    options: { staleDays?: number; batchLimit?: number } = {}
+  ): Promise<KeepAliveResult> {
+    const staleDays = Math.max(1, Math.min(365, Math.round(options.staleDays ?? 30)));
+    const batchLimit = Math.max(1, Math.min(500, Math.round(options.batchLimit ?? 200)));
+    const cutoffMs = Date.now() - staleDays * 86_400_000;
+    const cutoffIso = new Date(cutoffMs).toISOString();
+
+    let prunedRooms = 0;
+    for (const [code, room] of this.rooms.entries()) {
+      if (prunedRooms >= batchLimit) break;
+      if (room.lastActivityAt < cutoffMs) {
+        this.rooms.delete(code);
+        this.listeners.delete(code);
+        prunedRooms += 1;
+      }
+    }
+
+    return {
+      mode: 'memory',
+      activeRooms: this.rooms.size,
+      prunedRooms,
+      cutoffIso,
+      checkedAt: new Date().toISOString(),
+    };
   }
 
   public subscribeLocal(code: string, listener: LocalUpdateListener): () => void {

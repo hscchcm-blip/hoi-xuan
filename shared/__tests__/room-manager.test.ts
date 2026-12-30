@@ -7,6 +7,20 @@ import {
   joinOrReconnectPlayer,
 } from '../../server/roomEngine.js';
 import { MemoryRoomStore } from '../../server/store.js';
+import { POST as supabaseKeepAliveHandler } from '../../api/jobs/supabase-keepalive.js';
+import {
+  CLOUD_EVENT_ID_HEADER,
+  CLOUD_EVENT_SOURCE_HEADER,
+  CLOUD_EVENT_SPEC_VERSION_HEADER,
+  CLOUD_EVENT_TYPE_HEADER,
+  SCHEDULE_CLOUD_EVENT_TYPE,
+  SCHEDULE_EXPRESSION_HEADER,
+  SCHEDULE_ID_HEADER,
+  SCHEDULE_NAME_HEADER,
+  SCHEDULE_NAMESPACE_HEADER,
+  SCHEDULE_SCHEDULED_AT_HEADER,
+  SCHEDULE_SOURCE_HEADER,
+} from '@vercel/schedules';
 import {
   TET_VOICE_PRESETS,
   buildAnnouncementText,
@@ -655,4 +669,60 @@ test('Xì Dách & Bầu Cua settlement voice strictly reflects exact win/push/lo
   });
   assert.ok(bcNetDealerTxt.includes('lời ròng 40 điểm'));
   assert.ok(!bcNetDealerTxt.includes('khóc thét'));
+});
+
+test('Supabase keep-alive prunes stale rooms idempotently and validates Vercel Schedule CloudEvent requests', async () => {
+  const store = new MemoryRoomStore();
+
+  const oldCreated = createInitialRoom({
+    code: 'OLD1',
+    playerToken: 'tok-old',
+    name: 'Phòng Cũ',
+  });
+  oldCreated.room.lastActivityAt = Date.now() - 45 * 86_400_000;
+  await store.createRoom(oldCreated.room);
+
+  const freshCreated = createInitialRoom({
+    code: 'NEW1',
+    playerToken: 'tok-new',
+    name: 'Phòng Mới',
+  });
+  await store.createRoom(freshCreated.room);
+
+  const firstRun = await store.keepAliveAndPrune({ staleDays: 30 });
+  assert.equal(firstRun.mode, 'memory');
+  assert.equal(firstRun.prunedRooms, 1);
+  assert.equal(firstRun.activeRooms, 1);
+  assert.equal(await store.hasRoom('OLD1'), false);
+  assert.equal(await store.hasRoom('NEW1'), true);
+
+  // Idempotent second run
+  const secondRun = await store.keepAliveAndPrune({ staleDays: 30 });
+  assert.equal(secondRun.prunedRooms, 0);
+  assert.equal(secondRun.activeRooms, 1);
+
+  // Non-schedule request to handleSchedule must be rejected
+  const badRes = await supabaseKeepAliveHandler(
+    new Request('https://hoi-xuan.vercel.app/api/jobs/supabase-keepalive', { method: 'POST' })
+  );
+  assert.ok(badRes.status >= 400);
+
+  // Valid binary-mode Vercel Schedule CloudEvent invokes handler cleanly
+  const validReq = new Request('https://hoi-xuan.vercel.app/api/jobs/supabase-keepalive', {
+    method: 'POST',
+    headers: {
+      [CLOUD_EVENT_SPEC_VERSION_HEADER]: '1.0',
+      [CLOUD_EVENT_TYPE_HEADER]: SCHEDULE_CLOUD_EVENT_TYPE,
+      [CLOUD_EVENT_SOURCE_HEADER]: 'vercel-schedules',
+      [CLOUD_EVENT_ID_HEADER]: 'exec-test-001',
+      [SCHEDULE_ID_HEADER]: 'sched-test-001',
+      [SCHEDULE_NAME_HEADER]: 'supabase-keepalive',
+      [SCHEDULE_NAMESPACE_HEADER]: 'default',
+      [SCHEDULE_SOURCE_HEADER]: 'static',
+      [SCHEDULE_EXPRESSION_HEADER]: '0 9 * * *',
+      [SCHEDULE_SCHEDULED_AT_HEADER]: new Date().toISOString(),
+    },
+  });
+  const okRes = await supabaseKeepAliveHandler(validReq);
+  assert.equal(okRes.status, 200);
 });

@@ -16,6 +16,8 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.1",
+    "@vercel/functions": "^4.0.9",
+    "@vercel/schedules": "^0.1.0",
     "cors": "^2.8.5",
     "dotenv": "^18.0.10",
     "express": "^5.1.0",
